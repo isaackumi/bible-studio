@@ -1024,6 +1024,7 @@ export const es: Readonly<Record<string, string>> = {
   "Automatic · primary display": "Automática · pantalla principal",
   "Disconnected. Program is held until it returns.": "Desconectada. El Programa se mantiene hasta que vuelva.",
   "Connect an external display, or assign this screen.": "Conecta una pantalla externa o asigna esta pantalla.",
+  "Program goes to {name} while it is connected. This screen stays the desk.": "El programa va a {name} mientras esté conectada. Esta pantalla sigue siendo el escritorio.",
   "Same display as the desk.": "La misma pantalla que la mesa.",
   "What the congregation sees.": "Lo que ve la congregación.",
   "Audience display": "Pantalla del público",

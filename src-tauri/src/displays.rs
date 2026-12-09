@@ -173,7 +173,8 @@ pub fn reconcile(app: &AppHandle) -> Result<(), String> {
         .get_webview_window("main")
         .and_then(|window| window.current_monitor().ok().flatten())
         .map(|monitor| display_key_in(&monitor, &monitors));
-    let chosen_index = choose_index(&candidates, assigned.as_deref(), operator_key.as_deref());
+    let desk_home = desk_home(&candidates, lock(&output.operator_key).as_deref());
+    let chosen_index = choose_index(&candidates, assigned.as_deref(), operator_key.as_deref(), desk_home.as_deref());
     let displays = monitors
         .iter()
         .enumerate()
@@ -256,10 +257,15 @@ pub fn reconcile(app: &AppHandle) -> Result<(), String> {
             log::info!("AUDIENCE_LEAVE_FULLSCREEN");
             return Ok(());
         }
-        // An assigned audience display the operator window was dragged onto: the desk moves to
-        // another display first, so the audience does not cover it.
-        if operator_key.as_deref() == Some(display_key_in(monitor, &monitors).as_str()) {
-            if let Some(other) = monitors.iter().find(|other| display_key_in(other, &monitors) != display_key_in(monitor, &monitors)) {
+        // An assigned audience display the operator window was dragged onto: the desk moves back to
+        // its own display (or another one) first, so the audience does not cover it.
+        let audience_key = display_key_in(monitor, &monitors);
+        if operator_key.as_deref() == Some(audience_key.as_str()) {
+            let home = desk_home
+                .as_deref()
+                .filter(|home| *home != audience_key)
+                .and_then(|home| monitors.iter().find(|other| display_key_in(other, &monitors) == home));
+            if let Some(other) = home.or_else(|| monitors.iter().find(|other| display_key_in(other, &monitors) != audience_key)) {
                 move_operator(app, other);
                 log::info!("OPERATOR_MOVED_OFF_AUDIENCE to={}", monitor_name(other));
             }
@@ -827,21 +833,42 @@ struct DisplayCandidate {
     alias: Option<String>,
 }
 
+/// The desk's own display: the one assigned to it when connected, otherwise the primary display
+/// (where the desk opens at launch).
+fn desk_home(candidates: &[DisplayCandidate], assigned: Option<&str>) -> Option<String> {
+    assigned
+        .and_then(|key| candidates.iter().find(|candidate| candidate.key == key || candidate.alias.as_deref() == Some(key)))
+        .or_else(|| candidates.iter().find(|candidate| candidate.primary))
+        .map(|candidate| candidate.key.clone())
+}
+
 /// The audience display: the assigned one; otherwise a display the operator window is not on,
 /// external first (so dragging the desk onto the external screen sends the audience to the other).
-fn choose_index(candidates: &[DisplayCandidate], assigned: Option<&str>, operator: Option<&str>) -> Option<usize> {
+///
+/// An audience assigned to the desk's own display is for working on one screen (a rehearsal with
+/// no projector). While another display is connected, Program goes there and the desk keeps its
+/// screen: honoring it put Program on the laptop and pushed the desk onto the projector mid-service.
+fn choose_index(candidates: &[DisplayCandidate], assigned: Option<&str>, operator: Option<&str>, desk: Option<&str>) -> Option<usize> {
     let free = |candidate: &DisplayCandidate| Some(candidate.key.as_str()) != operator;
     if let Some(key) = assigned {
-        if let Some(index) = candidates.iter().position(|candidate| candidate.key == key || candidate.alias.as_deref() == Some(key)) {
-            return Some(index);
-        }
         // The same screen under a new key: a projector that warms up at another resolution, or a
         // change of scaling. By name; never another screen (it could be the operator's own).
         let name = key.split('|').next().unwrap_or_default();
-        if let Some(index) = candidates.iter().position(|candidate| candidate.key.split('|').next() == Some(name) && free(candidate)) {
-            return Some(index);
+        let index = candidates
+            .iter()
+            .position(|candidate| candidate.key == key || candidate.alias.as_deref() == Some(key))
+            .or_else(|| candidates.iter().position(|candidate| candidate.key.split('|').next() == Some(name) && free(candidate)))?;
+        if desk.is_some() && Some(candidates[index].key.as_str()) == desk {
+            let off_desk = |candidate: &DisplayCandidate| Some(candidate.key.as_str()) != desk;
+            if let Some(other) = candidates
+                .iter()
+                .position(|candidate| off_desk(candidate) && !candidate.primary)
+                .or_else(|| candidates.iter().position(off_desk))
+            {
+                return Some(other);
+            }
         }
-        return None;
+        return Some(index);
     }
     candidates
         .iter()
@@ -1117,33 +1144,59 @@ mod tests {
             candidate("mac|2560x1600|2.00", true),
             candidate("dell|1920x1200|1.00", false),
         ];
-        assert_eq!(choose_index(&displays, None, None), Some(1));
+        assert_eq!(choose_index(&displays, None, None, None), Some(1));
     }
 
     #[test]
-    fn an_assigned_primary_display_is_honored() {
+    fn the_laptop_assigned_as_audience_gives_way_to_a_connected_projector() {
+        // The saved assignment from a rehearsal on the laptop alone, then the HISENSE is plugged in.
+        let displays = vec![
+            candidate("Monitor #41033|2880x1800|2.00", true),
+            candidate("HISENSE|1920x1080|1.00", false),
+        ];
+        let desk = desk_home(&displays, None);
+        assert_eq!(desk.as_deref(), Some("Monitor #41033|2880x1800|2.00"));
+        let laptop = Some("Monitor #41033|2880x1800|2.00");
+        // Program goes to the projector, wherever the desk window is right now.
+        assert_eq!(choose_index(&displays, laptop, laptop, desk.as_deref()), Some(1));
+        assert_eq!(choose_index(&displays, laptop, Some("HISENSE|1920x1080|1.00"), desk.as_deref()), Some(1));
+        // The laptop alone: the assignment is honored (one-screen rehearsal).
+        let alone = &displays[..1];
+        assert_eq!(choose_index(alone, laptop, laptop, desk_home(alone, None).as_deref()), Some(0));
+    }
+
+    #[test]
+    fn the_laptop_as_audience_is_honored_when_the_desk_is_assigned_elsewhere() {
         let displays = vec![
             candidate("mac|2560x1600|2.00", true),
             candidate("dell|1920x1200|1.00", false),
         ];
-        assert_eq!(choose_index(&displays, Some("mac|2560x1600|2.00"), None), Some(0));
+        let desk = desk_home(&displays, Some("dell|1920x1200|1.00"));
+        assert_eq!(desk.as_deref(), Some("dell|1920x1200|1.00"));
+        assert_eq!(choose_index(&displays, Some("mac|2560x1600|2.00"), None, desk.as_deref()), Some(0));
+    }
+
+    #[test]
+    fn a_disconnected_desk_assignment_falls_back_to_the_primary() {
+        let displays = vec![candidate("mac|2560x1600|2.00", true), candidate("dell|1920x1200|1.00", false)];
+        assert_eq!(desk_home(&displays, Some("gone|1x1|1.00")).as_deref(), Some("mac|2560x1600|2.00"));
     }
 
     #[test]
     fn auto_avoids_the_display_the_operator_is_on() {
         let displays = vec![candidate("mac|2560x1600|2.00", true), candidate("dell|1920x1080|1.00", false)];
         // The desk dragged onto the external display: the audience takes the laptop screen.
-        assert_eq!(choose_index(&displays, None, Some("dell|1920x1080|1.00")), Some(0));
+        assert_eq!(choose_index(&displays, None, Some("dell|1920x1080|1.00"), None), Some(0));
         // The desk on the laptop: the audience takes the external display, as before.
-        assert_eq!(choose_index(&displays, None, Some("mac|2560x1600|2.00")), Some(1));
+        assert_eq!(choose_index(&displays, None, Some("mac|2560x1600|2.00"), None), Some(1));
         // One display only: never on top of the desk.
-        assert_eq!(choose_index(&displays[..1], None, Some("mac|2560x1600|2.00")), None);
+        assert_eq!(choose_index(&displays[..1], None, Some("mac|2560x1600|2.00"), None), None);
     }
 
     #[test]
     fn an_assignment_wins_even_where_the_operator_is() {
         let displays = vec![candidate("mac|2560x1600|2.00", true), candidate("dell|1920x1080|1.00", false)];
-        assert_eq!(choose_index(&displays, Some("dell|1920x1080|1.00"), Some("dell|1920x1080|1.00")), Some(1));
+        assert_eq!(choose_index(&displays, Some("dell|1920x1080|1.00"), Some("dell|1920x1080|1.00"), Some("mac|2560x1600|2.00")), Some(1));
     }
 
     #[test]
@@ -1152,7 +1205,7 @@ mod tests {
             candidate("mac|2560x1600|2.00", true),
             candidate("dell|1920x1200|1.00", false),
         ];
-        assert_eq!(choose_index(&displays, Some("gone|1x1|1.00"), None), None);
+        assert_eq!(choose_index(&displays, Some("gone|1x1|1.00"), None, None), None);
         assert!(!fallback_allowed(Some("gone|1x1|1.00")));
     }
 
@@ -1191,7 +1244,7 @@ mod tests {
     #[test]
     fn a_laptop_alone_stays_closed_until_it_is_assigned() {
         let displays = vec![candidate("mac|2560x1600|2.00", true)];
-        assert_eq!(choose_index(&displays, None, None), None);
+        assert_eq!(choose_index(&displays, None, None, None), None);
         assert!(fallback_allowed(None));
         assert!(fallback_allowed(Some("External display|1920x1200|1.00")));
     }
