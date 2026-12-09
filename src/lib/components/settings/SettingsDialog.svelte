@@ -518,6 +518,8 @@
       session.workspace.displayProfiles[0],
   );
   const audience = $derived(resolveAudience(profile.assignments.audience, session.output.displays));
+  /** The audience is assigned to the desk's own screen, but another display is connected, so Program goes there instead. */
+  const audienceInstead = $derived(audience.display && !audience.display.audience ? (session.output.displays.find((display) => display.audience) ?? null) : null);
   const shortcuts = $derived(session.workspace.shortcuts ?? defaultShortcuts);
   const status = $derived(audienceStatus(session.output, isDesktop()));
   const page = $derived(sections.find((item) => item.id === section));
@@ -1016,7 +1018,7 @@
               <button
                 type="button"
                 class="monitor"
-                class:on={profile.assignments.audience === display.key || (!profile.assignments.audience && display.audience)}
+                class:on={display.audience}
                 onclick={() => session.setAssignments(assignments("audience", display.key))}
               >
                 <span class="mini" aria-hidden="true"><span>{t("Program")}</span></span>
@@ -1097,7 +1099,7 @@
             </select>
           </div>
           <div class="row">
-            <div class="row-lead"><span class="row-icon"><Icon name="cast" size={16} /></span><div class="row-copy"><strong>{t("Audience")}</strong><span>{audience.missing && audience.mode === "assigned" ? t("Disconnected. Program is held until it returns.") : audience.missing ? t("Connect an external display, or assign this screen.") : sameScreen(profile.assignments) ? t("Same display as the desk.") : t("What the congregation sees.")}</span></div></div>
+            <div class="row-lead"><span class="row-icon"><Icon name="cast" size={16} /></span><div class="row-copy"><strong>{t("Audience")}</strong><span>{audience.missing && audience.mode === "assigned" ? t("Disconnected. Program is held until it returns.") : audience.missing ? t("Connect an external display, or assign this screen.") : audienceInstead ? t("Program goes to {name} while it is connected. This screen stays the desk.", { name: audienceInstead.name }) : sameScreen(profile.assignments) ? t("Same display as the desk.") : t("What the congregation sees.")}</span></div></div>
             <select class="field" aria-label={t("Audience display")} value={profile.assignments.audience ?? ""} onchange={(event) => session.setAssignments(assignments("audience", event.currentTarget.value))}>
               <option value="">{t("Automatic · external display")}</option>
               {#each session.output.displays as display (display.key)}<option value={display.key}>{display.name}</option>{/each}
