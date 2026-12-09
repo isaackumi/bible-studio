@@ -29,7 +29,11 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - uses: dtolnay/rust-toolchain@stable
+      # Pinned: Rust 1.100 moved build output one folder deeper, and ort-sys 2.0.0-rc.12's Windows
+      # build script then copies DirectML.dll into a folder that does not exist. Move up with ort.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
       - name: Linux libraries
         run: |
           sudo apt-get update
@@ -89,8 +93,11 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - uses: dtolnay/rust-toolchain@stable
+      # Pinned: Rust 1.100 moved build output one folder deeper, and ort-sys 2.0.0-rc.12's Windows
+      # build script then copies DirectML.dll into a folder that does not exist. Move up with ort.
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: "1.99.1"
           targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
       - name: Linux libraries
         if: matrix.platform == 'ubuntu-22.04'
