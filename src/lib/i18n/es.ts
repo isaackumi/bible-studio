@@ -5726,4 +5726,6 @@ export const es: Readonly<Record<string, string>> = {
   "Text is larger at its smallest, the readiness check runs when you start a service, and new operators see which monitor is theirs and which the congregation sees.": "El texto más pequeño es más grande, la revisión se hace al iniciar el servicio, y quien empieza ve qué monitor es suyo y cuál ve la congregación.",
   "Listening works again on Windows": "La escucha vuelve a funcionar en Windows",
   "With the noise filter on, a microphone chosen, or listening being recorded, Windows stopped with “Stream does not support seeking”. It now hears the sound and finds verses again.": "Con el filtro de ruido activado, un micrófono elegido o la escucha grabándose, Windows se detenía con “Stream does not support seeking”. Ahora oye el sonido y vuelve a encontrar versículos.",
+  "Program stays on the big screen": "El programa se queda en la pantalla grande",
+  "If this computer’s own screen was once chosen for the audience, Program went there and the desk jumped to the projector. That choice is now used only when no other screen is connected.": "Si la pantalla de este ordenador se eligió alguna vez para la congregación, el programa iba allí y el escritorio saltaba al proyector. Ahora esa elección solo se usa cuando no hay otra pantalla conectada.",
 };

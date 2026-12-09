@@ -16,6 +16,13 @@ export type Release = { version: string; date: string; highlights: Highlight[] }
 
 export const CHANGELOG: Release[] = [
   {
+    version: "0.6.18",
+    date: "2026-12-09",
+    highlights: [
+      { icon: "check", title: msg("Program stays on the big screen"), text: msg("If this computer’s own screen was once chosen for the audience, Program went there and the desk jumped to the projector. That choice is now used only when no other screen is connected."), show: null },
+    ],
+  },
+  {
     version: "0.6.17",
     date: "2026-11-08",
     highlights: [
