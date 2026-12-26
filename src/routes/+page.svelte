@@ -2,7 +2,7 @@
   import { onMount, type Component } from "svelte";
   import { isDesktop } from "$lib/platform/runtime";
 
-  type Surface = "operator" | "audience" | "remote" | "stage" | "second" | "screen" | "receiver";
+  type Surface = "operator" | "audience" | "remote" | "stage" | "second" | "screen" | "receiver" | "sharedTv";
 
   // Each window loads only what it shows: an audience, stage or extra screen never loads the desk
   // (most of the app's code), so it opens faster and holds less memory, once per screen.
@@ -14,6 +14,7 @@
     second: () => import("$lib/components/SecondOutput.svelte"),
     screen: () => import("$lib/components/ScreenOutput.svelte"),
     // A phone or browser used as a display, over the internet (/d/CODE).
+    sharedTv: () => import("$lib/components/SharedTvReceiver.svelte"),
     receiver: () => import("$lib/components/ReceiverOutput.svelte"),
   };
 
@@ -38,6 +39,7 @@
   function initialSurface(): Surface {
     if (typeof window === "undefined") return "operator";
     const params = new URLSearchParams(window.location.search);
+    if (params.get("lan") === "1" && /^[0-9a-f]{8}$/i.test(params.get("sharedTv") ?? "")) return "sharedTv";
     if (params.get("remote") === "1") return "remote";
     if (/^[A-Za-z0-9]{6}$/.test(params.get("receiver") ?? "") || params.get("lan") === "1") return "receiver";
     if (params.get("stage") === "1" || tauriWindowLabel() === "stage") return "stage";
@@ -58,7 +60,9 @@
 </script>
 
 {#await SURFACES[surface]() then { default: View }}
-  {#if surface === "receiver"}
+  {#if surface === "sharedTv"}
+    <View code={(new URLSearchParams(window.location.search).get("sharedTv") ?? "").toUpperCase()} />
+  {:else if surface === "receiver"}
     <View code={(new URLSearchParams(window.location.search).get("receiver") ?? "").toUpperCase()} lan={new URLSearchParams(window.location.search).get("lan") === "1"} screen={new URLSearchParams(window.location.search).get("screen") ?? ""} />
   {:else if surface === "screen"}
     <View id={new URLSearchParams(window.location.search).get("screen") || (tauriWindowLabel() ?? "").replace(/^screen-/, "")} />

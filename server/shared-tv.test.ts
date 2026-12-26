@@ -1,0 +1,41 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { memoryRooms } from "./rooms.ts";
+import { handleSharedTv } from "./shared-tv.ts";
+
+const origin = "https://example.test";
+const source = (name: string, host: number) => ({ name, url: `http://192.168.1.${host}:17891/?lan=1` });
+
+afterEach(() => vi.useRealTimers());
+
+it("keeps the original presenter until the TV confirms the current takeover", async () => {
+  const rooms = memoryRooms();
+  const request = async (path: string, body?: object) => {
+    const result = await handleSharedTv(new Request(origin + path, body ? { method: "POST", body: JSON.stringify(body) } : undefined), rooms, origin);
+    if (!result) throw new Error("Unmatched route");
+    return result;
+  };
+  const setup = await (await request("/v1/shared-tv", source("PC A", 2))).json();
+  const path = `/v1/shared-tv/${setup.code}`;
+  const pair = { invite: setup.invite };
+  const opened = await request(`/shared-tv/${setup.code}`);
+  const viewer = { viewer: new URL(opened.headers.get("location")!).hash.slice(1) };
+  const status = async () => (await request(`${path}/status`, pair)).json();
+  expect(opened.headers.get("location")).toContain("192.168.1.2");
+  expect((await status()).live.name).toBe("PC A");
+  expect((await request(`${path}/take`, source("Unpaired PC", 3))).status).toBe(403);
+
+  const b = await (await request(`${path}/take`, { ...pair, ...source("PC B", 3) })).json();
+  const c = await (await request(`${path}/take`, { ...pair, ...source("PC C", 4) })).json();
+  expect(await status()).toMatchObject({ live: { name: "PC A" }, pending: { name: "PC C" } });
+  expect((await request(`${path}/ready`, { ...viewer, id: b.id })).status).toBe(409);
+  expect((await request(`${path}/ready`, { ...pair, id: c.id })).status).toBe(403);
+  expect((await request(`${path}/ready`, { ...viewer, id: c.id })).status).toBe(200);
+  expect(await status()).toMatchObject({ live: { name: "PC C" } });
+  expect((await request(`/shared-tv/${setup.code}`)).headers.get("location")).toContain("192.168.1.4");
+
+  vi.useFakeTimers();
+  const d = await (await request(`${path}/take`, { ...pair, ...source("PC D", 5) })).json();
+  vi.advanceTimersByTime(21_000);
+  expect((await request(`${path}/ready`, { ...viewer, id: d.id })).status).toBe(409);
+  expect(await status()).toMatchObject({ live: { name: "PC C" } });
+});

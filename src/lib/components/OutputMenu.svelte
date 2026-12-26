@@ -11,8 +11,16 @@
   // One toolbar control for the audience output: its status on the button, the output actions in the menu.
   // The TV over Wi-Fi: its own chunk, loaded just after the desk starts (it keeps the desk's start-up small).
   let wifiDisplay = $state<(typeof import("../app/wifi-display.svelte"))["wifiDisplay"] | null>(null);
+  let sharedTv = $state<(typeof import("../app/shared-tv.svelte"))["sharedTv"] | null>(null);
   onMount(() => {
-    if (isDesktop()) void import("../app/wifi-display.svelte").then((module) => (wifiDisplay = module.wifiDisplay));
+    if (!isDesktop()) return;
+    void import("../app/shared-tv.svelte").then((module) => {
+      sharedTv = module.sharedTv;
+      void sharedTv.refresh();
+    });
+    const timer = setInterval(() => void sharedTv?.refresh(), 3000);
+    void import("../app/wifi-display.svelte").then((module) => (wifiDisplay = module.wifiDisplay));
+    return () => clearInterval(timer);
   });
   const JOB: Record<ScreenRole, string> = { program: msg("Program"), scripture: msg("Scripture"), lyrics: msg("Lyrics"), slides: msg("Slides"), timer: msg("Timer"), stage: msg("Stage"), blank: msg("Dark") };
   const profile = $derived(
@@ -64,6 +72,15 @@
       <button type="button" role="menuitemcheckbox" aria-checked={ndiOn} onclick={() => { void (ndiOn ? session.stopNdi() : session.startNdi()); close(); }}>
         {t("Send over NDI")}{#if ndiOn}<span class="menu-note-inline">{tn(session.ndi.connections, "{n} watching", "{n} watching")}{session.ndi.audio ? ` · ${t("with sound")}` : ""}</span>{/if}
       </button>
+      {#if sharedTv?.pairing}
+        {@const tv = sharedTv}
+        <button type="button" role="menuitem" disabled={tv.busy || !!tv.requested || !tv.name.trim()} onclick={() => void tv.take(tv.name)}>
+          {t("Take shared TV live")}
+        </button>
+        {#if tv.live}<p class="menu-note" aria-live="polite">{t("Live from {name}", { name: tv.live.name })}</p>{/if}
+        {#if tv.pending}<p class="menu-note">{t("Waiting for the TV to load {name}", { name: tv.pending.name })}</p>{/if}
+        {#if tv.error}<p class="menu-note" role="alert">{tv.error}</p>{/if}
+      {/if}
       {#if wifiDisplay}
         {@const wifi = wifiDisplay}
         <!-- No HDMI cable (or one that drops): a TV's own browser on the church Wi-Fi shows the screen. -->

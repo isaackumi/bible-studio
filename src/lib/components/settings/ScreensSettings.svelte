@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SharedTvSettings from "./SharedTvSettings.svelte";
   import { session } from "../../app/session.svelte";
   import { onMount } from "svelte";
   import { CONTENT_KINDS, MAX_SCREENS, SCREEN_ROLES, WIFI_SCREEN, screenLetter, type ContentKind, type ScreenOutput, type ScreenRole } from "../../display/screens";
@@ -147,6 +148,7 @@
 {#if isDesktop()}
   <!-- A TV's own browser on the church Wi-Fi as a screen: no HDMI cable, no internet. Also in the
        audience output menu at the top of the desk. -->
+  <SharedTvSettings />
   <p class="section-label">{t("TV over Wi-Fi")}</p>
   <section class="rows">
     <div class="row">

@@ -121,6 +121,7 @@ class Pictures {
   places = $state<Place[]>([]);
   error = $state("");
   loading = $state(false);
+  private opening = 0;
   /** The picture on Preview (its place in the folder). */
   current = $state(-1);
 
@@ -171,11 +172,22 @@ class Pictures {
   };
 
   /** The starred pictures, as if they were one folder (they stay where they are). */
-  openFavorites = () => {
-    this.entries = [...this.favorites];
-    this.folder = FAVORITES;
-    this.current = -1;
-    this.query = "";
+  openFavorites = async () => {
+    const opening = ++this.opening;
+    this.loading = true;
+    this.error = "";
+    try {
+      await invoke("picture_allow_favorites", { paths: this.favorites.map((entry) => entry.path) });
+      if (opening !== this.opening) return;
+      this.entries = [...this.favorites];
+      this.folder = FAVORITES;
+      this.current = -1;
+      this.query = "";
+    } catch (error) {
+      if (opening === this.opening) this.error = error instanceof Error ? error.message : String(error);
+    } finally {
+      if (opening === this.opening) this.loading = false;
+    }
   };
 
   isFavorite = (path: string) => this.favorites.some((entry) => entry.path === path);
@@ -189,19 +201,21 @@ class Pictures {
 
   openFolder = async (path: string) => {
     if (path === FAVORITES) return this.openFavorites();
+    const opening = ++this.opening;
     this.loading = true;
     this.error = "";
     try {
       const entries = await invoke<FolderEntry[]>("picture_folder", { path });
+      if (opening !== this.opening) return;
       this.entries = entries.sort((a, b) => (a.kind === b.kind ? byName.compare(a.name, b.name) : a.kind === "folder" ? -1 : 1));
       this.folder = path;
       this.current = -1;
       this.query = "";
       write(LAST_KEY, path);
     } catch (error) {
-      this.error = error instanceof Error ? error.message : String(error);
+      if (opening === this.opening) this.error = error instanceof Error ? error.message : String(error);
     } finally {
-      this.loading = false;
+      if (opening === this.opening) this.loading = false;
     }
   };
 

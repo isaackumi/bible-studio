@@ -34,6 +34,7 @@
 //   GET  /d/:code                        a browser or phone as a display (the app's own screen)
 //   GET  /r/:code                        the phone remote over the internet (→ /app/remote.html?room=)
 
+import { sharedTvAction } from "./shared-tv.ts";
 import { RELAY, RemoteRelay } from "./relay.ts";
 import { MOST_TEAMS } from "../src/lib/domain/game-colors.ts";
 import { phoneLanguage, type PhoneLanguage } from "./room-words.ts";
@@ -1042,6 +1043,7 @@ const json = (status: number, body: unknown) => new Response(JSON.stringify(body
 
 /** One room: its state in the object's own storage, its rules in RoomCore. */
 export class RoomObject {
+  private sharedTvQueue: Promise<unknown> = Promise.resolve();
   private core: RoomCore;
   private relay: RemoteRelay;
   // Cloudflare makes the object with (state, env): nothing else may sit in the second place.
@@ -1070,6 +1072,12 @@ export class RoomObject {
     const limit = action === "remote" ? RELAY.messageBytes : action === "reply" ? RELAY.replyBytes + 1024 : action === "share" ? LIMITS.frameBytes * 2 + 4096 : 64 * 1024;
     if (body.length > limit) return json(413, { error: "Too large." });
     const input = body ? ((() => { try { return JSON.parse(body); } catch { return {}; } })() as Record<string, unknown>) : {};
+    if (url.pathname.startsWith("/shared-tv/")) {
+      // Check the pending ID and commit it together, even when two receivers report ready.
+      const result = this.sharedTvQueue.then(() => sharedTvAction(this.state.storage, action, input));
+      this.sharedTvQueue = result.catch(() => {});
+      return result;
+    }
     const ip = request.headers.get("x-room-ip") ?? "";
     const reply = (result: Result<unknown>) => (result.ok ? json(200, result.data) : json(result.status, { error: result.error, ...(result.suggestion ? { suggestion: result.suggestion } : {}) }));
     switch (action) {

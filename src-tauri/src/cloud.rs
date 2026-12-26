@@ -46,6 +46,7 @@ pub(crate) fn content_type(ext: &str) -> &'static str {
         "jpg" | "jpeg" => "image/jpeg",
         "webp" => "image/webp",
         "gif" => "image/gif",
+        "bmp" => "image/bmp",
         "svg" => "image/svg+xml",
         "mp4" | "m4v" => "video/mp4",
         "mov" => "video/quicktime",

@@ -101,6 +101,18 @@ fn picture_folder(app: AppHandle, path: String) -> Result<Vec<FolderEntry>, Stri
     list_pictures(&dir)
 }
 
+/// Favorites outlive the folder's asset scope. Reopen just the saved files when Favorites opens.
+#[tauri::command(async)]
+fn picture_allow_favorites(app: AppHandle, paths: Vec<String>) {
+    let scope = app.asset_protocol_scope();
+    for path in paths.iter().take(300) {
+        let file = std::path::Path::new(path);
+        if file.is_absolute() && media_kind(path).is_some() && file.is_file() {
+            let _ = scope.allow_file(file);
+        }
+    }
+}
+
 /// A folder's pictures (JPEG, PNG, GIF, BMP, WebP), videos (MP4, MOV, WebM) and the folders inside
 /// it; hidden ones left out.
 fn list_pictures(dir: &std::path::Path) -> Result<Vec<FolderEntry>, String> {
@@ -904,8 +916,16 @@ fn remote_reply(lan: State<Arc<remote::LanRemote>>, id: String, envelope: Value)
 
 /// The audience screen for TV browsers on this Wi-Fi: Program as a model, or None to stop.
 #[tauri::command]
-fn lan_screen(lan: State<Arc<remote::LanRemote>>, frame: Option<String>) -> Result<(), String> {
-    remote::set_screen(&lan, frame)
+fn lan_screen(app: AppHandle, lan: State<Arc<remote::LanRemote>>, frame: Option<String>, folder_picture: Option<String>) -> Result<(), String> {
+    let picture = folder_picture.as_deref().and_then(|path| {
+        let file = std::path::Path::new(path);
+        if !file.is_absolute() || media_kind(path).is_none() || !app.asset_protocol_scope().is_allowed(file) {
+            return None;
+        }
+        let canonical = file.canonicalize().ok()?;
+        (canonical.is_file() && media_kind(canonical.to_str()?).is_some()).then_some((path, canonical))
+    });
+    remote::set_screen(&lan, frame, picture)
 }
 
 /// The desk is still sharing the screen on the Wi-Fi, with nothing new (so a TV can tell it has stopped).
@@ -1342,6 +1362,7 @@ pub fn run() {
             startup_notice,
             signin_listen,
             picture_folder,
+            picture_allow_favorites,
             picture_thumb,
             picture_places,
             pco_get,
