@@ -9,6 +9,7 @@
   import { addedPacks, loadPack, loadPackIndex, setAddedPacks, type TemplatePack } from "../../app/template-packs";
   import { t, tn } from "../../i18n/core";
   import { inView } from "../../ui/in-view";
+  import Icon from "../Icon.svelte";
   import DeckThumb from "./DeckThumb.svelte";
 
   // Every template, to search, browse by kind, try in other colours and fonts, and add more packs
@@ -95,7 +96,9 @@
     <input class="search" type="search" placeholder={t("Search templates")} aria-label={t("Search templates")} bind:value={query} oninput={() => (limit = 60)} />
     <div class="chips" role="radiogroup" aria-label={t("Kind of page")}>
       {#each ["All", ...TEMPLATE_CATEGORIES, ...(packs.length ? ["Downloads"] : [])] as name (name)}
-        <button type="button" role="radio" aria-checked={view === name} class:on={view === name} onclick={() => open(name as View)}>{t(name)}</button>
+        <button type="button" role="radio" aria-checked={view === name} class:on={view === name} onclick={() => open(name as View)}>
+          {#if name === "Camp"}<Icon name="folder" size={13} />{/if}{t(name)}
+        </button>
       {/each}
     </div>
     <div class="look">
@@ -126,10 +129,10 @@
       {#each TEMPLATE_CATEGORIES as category (category)}
         <section>
           <header>
-            <h3>{t(category)}</h3>
+            <h3>{#if category === "Camp"}<Icon name="folder" size={14} />{t("Camp")}{:else}{t(category)}{/if}</h3>
             <button type="button" class="more" onclick={() => open(category)}>{tn(counts.get(category) ?? 0, "See all {n}", "See all {n}")}</button>
           </header>
-          <div class="grid">{#each all.filter((entry) => entry.category === category && !entry.featured).slice(0, wide ? 5 : 2) as entry (entry.id)}{@render card(entry)}{/each}</div>
+          <div class="grid">{#each all.filter((entry) => entry.category === category && (!entry.featured || category === "Camp")).slice(0, wide ? 5 : 2) as entry (entry.id)}{@render card(entry)}{/each}</div>
         </section>
       {/each}
     {:else}
@@ -169,7 +172,7 @@
   .search { height: 36px; border-radius: 10px; border: 1px solid var(--line); background: var(--field); color: var(--ink); padding: 0 12px; font: inherit; font-size: 13px; }
   .chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; }
   .wide .chips { flex-wrap: wrap; overflow: visible; }
-  .chips button { flex: none; height: 28px; padding: 0 11px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+  .chips button { display: inline-flex; align-items: center; gap: 5px; flex: none; height: 28px; padding: 0 11px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
   .chips button.on { border-color: transparent; background: var(--accent); color: var(--on-accent, #fff); }
   .look { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .swatches { display: flex; gap: 5px; flex-wrap: wrap; flex: 1; min-width: 0; }
@@ -182,7 +185,7 @@
   .scroll { flex: 1; min-height: 0; overflow: auto; padding: 6px 14px 16px; }
   section { margin-top: 12px; }
   section header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
-  h3 { margin: 0; font-size: 13px; font-weight: 700; }
+  h3 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; font-weight: 700; }
   .more { border: 0; background: none; color: var(--accent-text); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; padding: 0; }
   .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .wide .grid { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; }

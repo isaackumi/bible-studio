@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { SERVER_URL, SITE_URL } from "../domain/billing";
   import { cleanAspect } from "../display/shape";
   import { emptyModel, defaultTheme } from "../domain/theme";
@@ -33,6 +33,7 @@
   let width = $state(0);
   let height = $state(0);
   let idle = $state(false);
+  let frameElement = $state<HTMLDivElement>();
 
   /** The largest box of the screen's shape that fits this device. */
   const box = $derived.by(() => {
@@ -44,6 +45,19 @@
   const QUIET_MS = 30_000;
 
   onMount(() => {
+    const params = new URLSearchParams(location.search);
+    const frameId = params.get("sharedFrame");
+    const parentOrigin = params.get("parentOrigin");
+    const signalReady = () => {
+      if (!frameId || !parentOrigin || window.parent === window || status !== "showing" || offline || silent) return;
+      void tick().then(() => {
+        if (!frameElement) return;
+        const images = Array.from(frameElement.querySelectorAll("img"));
+        const videos = Array.from(frameElement.querySelectorAll("video"));
+        if (images.some((image) => !image.complete || !image.naturalWidth) || videos.some((video) => video.readyState < 2)) return;
+        window.parent.postMessage({ sharedTvReady: frameId }, parentOrigin);
+      });
+    };
     let revision = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let lock: { release(): Promise<void> } | null = null;
@@ -106,6 +120,7 @@
           return;
         }
       }
+      signalReady();
       // Once a second while the page is in view; slower when it is not, or while the computer is quiet.
       const quiet = misses ? Math.min(5000, 1000 * 2 ** (misses - 1)) * (0.8 + Math.random() * 0.4) : 1000;
       timer = setTimeout(ask, document.hidden ? Math.max(5000, quiet) : quiet);
@@ -152,7 +167,7 @@
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div class="receiver" role="presentation" class:idle bind:clientWidth={width} bind:clientHeight={height} onclick={fullScreen}>
   {#if status === "showing"}
-    <div class="screen" style:width="{box.w}px" style:height="{box.h}px">
+    <div class="screen" bind:this={frameElement} style:width="{box.w}px" style:height="{box.h}px">
       <Screen {model} {aspect} />
     </div>
     {#if offline}

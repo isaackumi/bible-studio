@@ -16,6 +16,15 @@ export type Release = { version: string; date: string; highlights: Highlight[] }
 
 export const CHANGELOG: Release[] = [
   {
+    version: "0.6.19",
+    date: "2026-12-26",
+    highlights: [
+      { icon: "screens", title: msg("One TV bookmark for several presenters"), text: msg("Set up Shared TV in Settings › Screens. A paired computer can take over from Audience output once the TV has loaded its picture."), show: null },
+      { icon: "media", title: msg("Folder pictures show on Wi-Fi TVs"), text: msg("Pictures and slideshows can go live straight from a folder. Wi-Fi TVs also skip the desk's startup warning."), show: { tour: "pictures", target: '[data-tour="pic-folder"]' } },
+      { icon: "folder", title: msg("Nine editable Camp templates"), text: msg("Open the Camp folder in Studio › Templates for welcome, check-in, schedule, worship, prayer and more."), show: null },
+    ],
+  },
+  {
     version: "0.6.18",
     date: "2026-12-09",
     highlights: [

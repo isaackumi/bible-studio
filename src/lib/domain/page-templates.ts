@@ -12,6 +12,7 @@ import type { TextStyle } from "./types";
 import { msg } from "../i18n/core";
 
 export type TemplateCategory =
+  | "Camp"
   | "Welcome"
   | "Announcements"
   | "Events"
@@ -40,6 +41,7 @@ export type PageTemplate = {
 };
 
 export const TEMPLATE_CATEGORIES: TemplateCategory[] = [
+  "Camp",
   "Welcome",
   "Announcements",
   "Events",

@@ -45,7 +45,7 @@
         try {
           var meta = window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.metadata;
           var label = meta && meta.currentWindow && meta.currentWindow.label;
-          if (/[?&](display|stage|remote)=1/.test(location.search) || window.__CHURCH_STUDIO_SURFACE__ === "audience" || (label && label !== "main")) {
+          if (/[?&](display|stage|remote|lan)=1(?:&|$)/.test(location.search) || window.__CHURCH_STUDIO_SURFACE__ === "audience" || (label && label !== "main")) {
             document.documentElement.classList.add("no-preboot");
           }
         } catch (error) {}
@@ -66,7 +66,7 @@
         try {
           var meta = window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.metadata;
           var label = meta && meta.currentWindow && meta.currentWindow.label;
-          main = !(/[?&](display|stage|remote|second|screen)=/.test(location.search)) && !(label && label !== "main");
+          main = !(/[?&](display|stage|remote|second|screen)=|[?&]lan=1(?:&|$)/.test(location.search)) && !(label && label !== "main");
         } catch (error) {}
         if (!main) return;
         function details() {

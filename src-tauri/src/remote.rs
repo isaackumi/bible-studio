@@ -1,6 +1,7 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
@@ -83,8 +84,18 @@ struct LanScreen {
     /// When the desk last sent the screen or said it is still sharing: a TV whose computer's app
     /// stopped drawing can say so, though this server still answers.
     beat: Option<std::time::Instant>,
+    picture: Option<SharedPicture>,
+    /// A browser may still be loading the outgoing slide during a transition.
+    previous_pictures: VecDeque<(Instant, SharedPicture)>,
 }
 
+struct SharedPicture {
+    id: Uuid,
+    path: PathBuf,
+}
+
+const PICTURE_GRACE: Duration = Duration::from_secs(10);
+const PREVIOUS_PICTURES: usize = 8;
 /// A browser that has not asked for this long has stopped watching.
 const WATCHING: Duration = Duration::from_secs(10);
 /// A screen is a model (words, theme, layout), never pictures themselves: this is generous.
@@ -278,15 +289,59 @@ pub fn stop(lan: &LanRemote) {
 }
 
 /// The desk's newest Program for TV browsers (None: not shown on Wi-Fi any more).
-pub fn set_screen(lan: &LanRemote, frame: Option<String>) -> Result<(), String> {
+pub fn set_screen(lan: &LanRemote, mut frame: Option<String>, folder_picture: Option<(&str, PathBuf)>) -> Result<(), String> {
     if frame.as_ref().is_some_and(|frame| frame.len() > SCREEN_BYTES) {
         return Err("That screen is too large to send.".into());
     }
     let mut screen = lock(&lan.screen);
+    let picture = match (frame.as_mut(), folder_picture) {
+        (Some(frame), Some((original, path))) => {
+            let id = screen.picture.as_ref().filter(|current| current.path == path)
+                .map(|current| current.id).unwrap_or_else(Uuid::new_v4);
+            attach_picture(frame, original, path, id)
+        }
+        _ => None,
+    };
+    let now = Instant::now();
+    if frame.is_none() {
+        screen.previous_pictures.clear();
+    } else {
+        screen.previous_pictures.retain(|(expires, _)| now < *expires);
+        if let Some(old) = screen.picture.take().filter(|old| picture.as_ref().is_none_or(|next| next.id != old.id)) {
+            screen.previous_pictures.push_front((now + PICTURE_GRACE, old));
+            screen.previous_pictures.truncate(PREVIOUS_PICTURES);
+        }
+    }
+    screen.picture = picture;
     screen.revision += 1;
-    screen.beat = frame.as_ref().map(|_| std::time::Instant::now());
+    screen.beat = frame.as_ref().map(|_| now);
     screen.frame = frame;
     Ok(())
+}
+
+/// Give a folder file a temporary URL only if it is the picture or video on Program.
+fn attach_picture(frame: &mut String, original: &str, path: PathBuf, id: Uuid) -> Option<SharedPicture> {
+    let mut data = serde_json::from_str::<Value>(frame).ok()?;
+    let model = data.get_mut("model")?;
+    let url = match (model.get("layout")?.as_str()?, crate::media_kind(original)?) {
+        ("image", "image") => model.get_mut("imageUrl")?,
+        ("video", "video") => model.get_mut("video")?.get_mut("url")?,
+        _ => return None,
+    };
+    let token = url.as_str()?.strip_prefix("/media/")?;
+    if media_path(token).as_deref() != Some(original) {
+        return None;
+    }
+    *url = json!(format!("/display/media/{id}"));
+    *frame = serde_json::to_string(&data).ok()?;
+    Some(SharedPicture { id, path })
+}
+
+fn shared_picture_path(screen: &LanScreen, id: Uuid, now: Instant) -> Option<PathBuf> {
+    screen.picture.iter()
+        .chain(screen.previous_pictures.iter().filter(|(expires, _)| now < *expires).map(|(_, picture)| picture))
+        .find(|picture| picture.id == id)
+        .map(|picture| picture.path.clone())
 }
 
 /// The desk is still sharing, with nothing new to send.
@@ -443,6 +498,10 @@ fn respond(stream: &mut TcpStream, app: &AppHandle, lan: &LanRemote, req: HttpRe
         return;
     }
     if req.method == "GET" || req.method == "HEAD" {
+        if let Some(id) = req.path.strip_prefix("/display/media/") {
+            serve_shared_picture(stream, lan, id, &req);
+            return;
+        }
         if let Some(token) = req.path.strip_prefix("/media/") {
             serve_media(stream, app, token, &req);
             return;
@@ -528,6 +587,15 @@ fn serve_immutable(stream: &mut TcpStream, app: &AppHandle, name: &str, req: &Ht
         let from = usize::try_from(start).unwrap_or(usize::MAX).min(asset.bytes.len());
         let to = usize::try_from(start.saturating_add(length)).unwrap_or(usize::MAX).min(asset.bytes.len());
         let _ = stream.write_all(&asset.bytes[from..to]);
+    }
+}
+
+fn serve_shared_picture(stream: &mut impl Write, lan: &LanRemote, id: &str, req: &HttpRequest) {
+    let path = Uuid::parse_str(id).ok().and_then(|id| shared_picture_path(&lock(&lan.screen), id, Instant::now()));
+    if let Some(path) = path.filter(|path| path.canonicalize().is_ok_and(|resolved| resolved == *path)) {
+        send_media_file(stream, &path, req);
+    } else {
+        write_http(stream, 404, "text/plain", b"Not found");
     }
 }
 
@@ -787,14 +855,14 @@ mod tests {
     fn a_tv_browser_gets_the_newest_screen_once_and_then_nothing_until_it_changes() {
         let lan = LanRemote::default();
         assert_eq!(screen_reply(&lock(&lan.screen), 0), None);
-        set_screen(&lan, Some("{\"model\":1}".into())).unwrap();
+        set_screen(&lan, Some("{\"model\":1}".into()), None).unwrap();
         let first = screen_reply(&lock(&lan.screen), 0).unwrap();
         assert_eq!(first["on"], true);
         assert_eq!(first["frame"], "{\"model\":1}");
         assert_eq!(screen_reply(&lock(&lan.screen), first["revision"].as_u64().unwrap()), None);
-        set_screen(&lan, None).unwrap();
+        set_screen(&lan, None, None).unwrap();
         assert_eq!(screen_reply(&lock(&lan.screen), first["revision"].as_u64().unwrap()).unwrap()["on"], false);
-        assert!(set_screen(&lan, Some("x".repeat(SCREEN_BYTES + 1))).is_err());
+        assert!(set_screen(&lan, Some("x".repeat(SCREEN_BYTES + 1)), None).is_err());
     }
 
     #[test]
@@ -803,14 +871,63 @@ mod tests {
         assert_eq!(screen_age(&lock(&lan.screen)), None);
         beat(&lan);
         assert_eq!(screen_age(&lock(&lan.screen)), None);
-        set_screen(&lan, Some("{}".into())).unwrap();
+        set_screen(&lan, Some("{}".into()), None).unwrap();
         lock(&lan.screen).beat = std::time::Instant::now().checked_sub(Duration::from_secs(40));
         assert!(screen_age(&lock(&lan.screen)).unwrap() >= 40_000);
         beat(&lan);
         assert!(screen_age(&lock(&lan.screen)).unwrap() < 5_000);
         assert!(screen_reply(&lock(&lan.screen), 0).unwrap()["age"].is_u64());
-        set_screen(&lan, None).unwrap();
+        set_screen(&lan, None, None).unwrap();
         assert_eq!(screen_age(&lock(&lan.screen)), None);
+    }
+
+    #[test]
+    fn shares_only_the_projected_folder_file_and_retires_it_after_a_transition() {
+        use base64::Engine;
+        let lan = LanRemote::default();
+        let folder = std::env::temp_dir().join(format!("cs-camp-pictures-{}", Uuid::new_v4()));
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.canonicalize().unwrap().join("Entrée 01.png");
+        let bytes = b"picture data";
+        std::fs::write(&path, bytes).unwrap();
+        let original = path.to_str().unwrap();
+        let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(original);
+        let frame = json!({ "model": { "layout": "image", "imageUrl": format!("/media/{token}") } }).to_string();
+
+        set_screen(&lan, Some(frame.clone()), Some(("another.png", path.clone()))).unwrap();
+        assert!(lock(&lan.screen).picture.is_none());
+
+        set_screen(&lan, Some(frame.clone()), Some((original, path.clone()))).unwrap();
+        let id = {
+            let screen = lock(&lan.screen);
+            let id = screen.picture.as_ref().unwrap().id;
+            let shown: Value = serde_json::from_str(screen.frame.as_ref().unwrap()).unwrap();
+            assert_eq!(shown["model"]["imageUrl"], format!("/display/media/{id}"));
+            assert_eq!(shared_picture_path(&screen, id, Instant::now()), Some(path.clone()));
+            assert!(shared_picture_path(&screen, Uuid::new_v4(), Instant::now()).is_none());
+            id
+        };
+        let mut response = Vec::new();
+        let ask = request("GET /display/media/picture HTTP/1.1\r\n\r\n");
+        serve_shared_picture(&mut response, &lan, &id.to_string(), &ask);
+        assert!(response.starts_with(b"HTTP/1.1 200 OK"));
+        assert!(response.ends_with(bytes));
+
+        set_screen(&lan, Some(frame), Some((original, path.clone()))).unwrap();
+        assert_eq!(lock(&lan.screen).picture.as_ref().unwrap().id, id, "the same picture keeps its URL");
+        set_screen(&lan, Some("{}".into()), None).unwrap();
+        {
+            let screen = lock(&lan.screen);
+            let now = Instant::now();
+            assert_eq!(shared_picture_path(&screen, id, now), Some(path));
+            assert!(shared_picture_path(&screen, id, now + PICTURE_GRACE).is_none());
+        }
+        set_screen(&lan, None, None).unwrap();
+        assert!(shared_picture_path(&lock(&lan.screen), id, Instant::now()).is_none());
+        response.clear();
+        serve_shared_picture(&mut response, &lan, &id.to_string(), &ask);
+        assert!(response.starts_with(b"HTTP/1.1 404 Not Found"));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

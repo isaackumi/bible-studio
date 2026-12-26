@@ -103,11 +103,13 @@ class WifiDisplay {
     this.stopWatching = $effect.root(() => {
       $effect(() => {
         const canvas = session.outputCanvas();
+        const { model, sourceId } = session.live.program;
+        const folderPicture = sourceId?.startsWith("picture:") ? sourceId.slice("picture:".length) : null;
         // Screens that are TVs on the Wi-Fi get their job too: each TV shows what its job lets through.
         const screens = session.screensForNow().filter((screen) => screen.displayKey === WIFI_SCREEN).map(({ id, role, also, between }) => ({ id, role, also, between }));
-        const frame = JSON.stringify({ model: lanSafe(session.live.program.model), aspect: canvas.width / canvas.height, screens });
+        const frame = JSON.stringify({ model: lanSafe(model), aspect: canvas.width / canvas.height, screens });
         clearTimeout(this.sendTimer);
-        this.sendTimer = setTimeout(() => void this.send(frame), 120);
+        this.sendTimer = setTimeout(() => void this.send(frame, folderPicture), 120);
       });
     });
     // Program may stay the same a long while: every ten seconds this says the app is still drawing
@@ -149,7 +151,7 @@ class WifiDisplay {
     } catch {
       // Ignore.
     }
-    await invoke("lan_screen", { frame: null }).catch(() => {});
+    await invoke("lan_screen", { frame: null, folderPicture: null }).catch(() => {});
   };
 
   /** Tell the server where this computer is on the Wi-Fi today, so the TV's bookmark still lands here. */
@@ -171,10 +173,10 @@ class WifiDisplay {
     }
   };
 
-  private send = async (frame: string) => {
+  private send = async (frame: string, folderPicture: string | null) => {
     if (!this.on || frame === this.sent) return;
     try {
-      await invoke("lan_screen", { frame });
+      await invoke("lan_screen", { frame, folderPicture });
       this.sent = frame;
     } catch (error) {
       this.error = error instanceof Error ? error.message : String(error);

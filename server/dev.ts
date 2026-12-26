@@ -9,6 +9,7 @@
 // Apple sign-in is offered when GOOGLE_CLIENT_ID/SECRET (and so on) are set. Users and sessions are
 // in server/.dev-auth.sqlite.
 
+import { handleSharedTv } from "./shared-tv.ts";
 import { createServer } from "node:http";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -78,7 +79,7 @@ createServer(async (incoming, outgoing) => {
     headers: Object.entries(incoming.headers).flatMap(([key, value]) => (typeof value === "string" ? [[key, value] as [string, string]] : [])),
     body: incoming.method === "GET" || incoming.method === "HEAD" || body.length === 0 ? undefined : body,
   });
-  const response = (await handleRooms(request, rooms, `http://localhost:${PORT}`, roomPage)) ?? (await handleApi(request, config));
+  const response = (await handleSharedTv(request, rooms, `http://localhost:${PORT}`)) ?? (await handleRooms(request, rooms, `http://localhost:${PORT}`, roomPage)) ?? (await handleApi(request, config));
   outgoing.writeHead(response.status, Object.fromEntries(response.headers.entries()));
   outgoing.end(Buffer.from(await response.arrayBuffer()));
   if (incoming.method !== "GET") save();

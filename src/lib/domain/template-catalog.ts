@@ -3,6 +3,7 @@
 // only when the studio's Templates panel opens, so it costs nothing at start.
 
 import { PAGE_TEMPLATES, type TemplateCategory } from "./page-templates";
+import { CAMP_TEMPLATES } from "./camp-templates";
 import { buildTemplate, FONT_PAIRS, LOWER_THIRD_LAYOUTS, PAGE_LAYOUTS, PALETTES, type TemplateCopy, type TemplateLook, type TemplateSpec } from "./template-kit";
 import type { Composition } from "./composition";
 
@@ -272,7 +273,7 @@ let catalog: CatalogEntry[] | null = null;
 /** Hand-made pages first (marked featured), then the kit's, kind by kind. */
 export function templateCatalog(): CatalogEntry[] {
   catalog ??= [
-    ...PAGE_TEMPLATES.map<CatalogEntry>((template) => ({
+    ...[...PAGE_TEMPLATES, ...CAMP_TEMPLATES].map<CatalogEntry>((template) => ({
       id: template.id,
       name: template.name,
       category: template.category,

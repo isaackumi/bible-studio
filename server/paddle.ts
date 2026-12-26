@@ -5,6 +5,7 @@
 // Stateless on purpose: the key id comes from the Paddle transaction id, so a retried webhook
 // makes the very same key instead of a second one.
 
+import { handleSharedTv } from "./shared-tv.ts";
 import { handleCloud, runCloudCron } from "./cloud";
 import type { LibraryNamespace, R2Like } from "./cloud-config";
 import { signLicense, type LicensePlan } from "../src/lib/domain/license.ts";
@@ -200,6 +201,8 @@ export default {
     }
     if (path === "/paddle/webhook") return handle(request, env, fetch, Date.now(), apiConfig(env));
     const config = apiConfig(env);
+    const sharedTv = await handleSharedTv(request, env.ROOMS, env.PUBLIC_URL?.replace(/\/+$/, "") || url.origin, config?.limit);
+    if (sharedTv) return sharedTv;
     // Rooms: the audience's phones join from the public address, whichever one the desk used.
     const rooms = await handleRooms(request, env.ROOMS, env.PUBLIC_URL?.replace(/\/+$/, "") || url.origin, roomPage, config?.limit, env.CROWD ? async (key) => (await env.CROWD!.limit({ key }).catch(() => ({ success: true }))).success : undefined);
     if (rooms) return rooms;
