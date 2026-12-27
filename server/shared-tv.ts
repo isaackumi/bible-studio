@@ -85,8 +85,9 @@ export async function handleSharedTv(
     "access-control-allow-headers": "content-type",
   } });
   if (!rooms) return json(503, { error: "Shared TVs are unavailable." });
+  // Pass the bookmark's redirect back to the TV so it can reach the desk on its own network.
   const run = (code: string, action: string, input: unknown) => rooms.get(rooms.idFromName(`shared-tv:${code}`)).fetch(
-    `https://room/shared-tv/${action}`, { method: "POST", body: JSON.stringify(input) },
+    `https://room/shared-tv/${action}`, { method: "POST", body: JSON.stringify(input), redirect: "manual" },
   );
   if (page && request.method === "GET") {
     const code = page[1]!.toUpperCase();
