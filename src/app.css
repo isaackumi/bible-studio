@@ -789,11 +789,10 @@ select:focus-visible {
 }
 .desk-btn.on { color: var(--accent-text); border-color: var(--accent); }
 /* A top bar that runs out of room tightens in steps (ui/fit-bar.ts), so the tools on the right and
-   Settings never leave the screen: names beside icons go first, then the screen status keeps only
-   its light, then the page tabs pack closer. Every button keeps its name on hover. */
+   Settings never leave the screen: names beside icons go first, then the screen status keeps
+   its state and drops the destination name, then the page tabs pack closer. Every button keeps its name on hover. */
 .squeeze-1 .desk-switch .name { display: none !important; }
-.squeeze-2 .output-trigger .name { display: none !important; }
-.squeeze-2 .output-trigger { max-width: none !important; }
+.squeeze-2 .output-trigger .destination { display: none !important; }
 .squeeze-3 .pb-modes button, .squeeze-3 .prod-modes button { padding-inline: 7px !important; font-size: 12.5px !important; }
 .squeeze-3 .pb-bar, .squeeze-3.pb-bar, .squeeze-3.prod-bar { gap: 4px !important; }
 .desk-switch {

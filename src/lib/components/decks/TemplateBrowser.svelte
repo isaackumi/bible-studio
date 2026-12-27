@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { packEntries, templateCatalog, type CatalogEntry } from "../../domain/template-catalog";
   import { FONT_PAIRS, PALETTES, type TemplateLook } from "../../domain/template-kit";
@@ -28,6 +28,11 @@
   let fromPacks = $state<Record<string, CatalogEntry[]>>({});
   let loading = $state<string | null>(null);
   let packError = $state<string | null>(null);
+  let selected = $state<CatalogEntry | null>(null);
+  let scroll = $state<HTMLDivElement>();
+  let useButton = $state<HTMLButtonElement>();
+  let previousScroll = 0;
+  let previousCard: HTMLButtonElement | null = null;
   const seen = new SvelteSet<string>();
 
   onMount(() => {
@@ -75,14 +80,30 @@
     return entry.clear ? setCompositionBackground(page, { type: "gradient", color: "#3a4352", to: "#141922", angle: 180, assetId: "", imageUrl: "", overlay: "#000000", overlayOpacity: 0, fill: STAND_IN }) : page;
   }
   const pick = (entry: CatalogEntry) => onpick(entry.build(aspect, look));
+  async function choose(entry: CatalogEntry, card: HTMLButtonElement) {
+    if (!wide) return pick(entry);
+    previousCard = card;
+    previousScroll = scroll?.scrollTop ?? 0;
+    selected = entry;
+    await tick();
+    scroll?.scrollTo(0, 0);
+    useButton?.focus({ preventScroll: true });
+  }
+  async function back() {
+    selected = null;
+    await tick();
+    previousCard?.focus({ preventScroll: true });
+    scroll?.scrollTo(0, previousScroll);
+  }
   function open(next: View) {
+    selected = null;
     view = next;
     limit = 60;
   }
 </script>
 
 {#snippet card(entry: CatalogEntry)}
-  <button type="button" class="card" onclick={() => pick(entry)} title={`${t(entry.name)} · ${t(entry.category)}`}>
+  <button type="button" class="card" onclick={(event) => void choose(entry, event.currentTarget)} title={`${t(entry.name)} · ${t(entry.category)}`}>
     <span class="thumb" style:--aspect={aspect} use:inView={() => seen.add(entry.id)}>
       {#if seen.has(entry.id)}<DeckThumb page={preview(entry)} />{/if}
       {#if entry.clear}<span class="badge">{t("Over a camera")}</span>{:else if entry.pack}<span class="badge">{entry.pack}</span>{/if}
@@ -93,7 +114,7 @@
 
 <div class="browser" class:wide>
   <div class="top">
-    <input class="search" type="search" placeholder={t("Search templates")} aria-label={t("Search templates")} bind:value={query} oninput={() => (limit = 60)} />
+    <input class="search" type="search" placeholder={t("Search templates")} aria-label={t("Search templates")} bind:value={query} oninput={() => { selected = null; limit = 60; }} />
     <div class="chips" role="radiogroup" aria-label={t("Kind of page")}>
       {#each ["All", ...TEMPLATE_CATEGORIES, ...(packs.length ? ["Downloads"] : [])] as name (name)}
         <button type="button" role="radio" aria-checked={view === name} class:on={view === name} onclick={() => open(name as View)}>
@@ -101,67 +122,84 @@
         </button>
       {/each}
     </div>
-    <div class="look">
-      <div class="swatches" role="radiogroup" aria-label={t("Colors")}>
-        <button type="button" role="radio" aria-checked={!palette} class="swatch original" class:on={!palette} title={t("Each template's own colors")} onclick={() => (palette = null)}>{t("Own")}</button>
-        {#each PALETTES as entry (entry.id)}
-          <button type="button" role="radio" aria-checked={palette === entry.id} aria-label={t(entry.name)} title={t(entry.name)} class="swatch" class:on={palette === entry.id} style:background={fillCss(entry.bg)} onclick={() => (palette = entry.id)}>
-            <span style:background={entry.accent}></span>
-          </button>
-        {/each}
+    <details class="customize">
+      <summary>{t("Customize")}</summary>
+      <div class="look">
+        <div class="swatches" role="radiogroup" aria-label={t("Colors")}>
+          <button type="button" role="radio" aria-checked={!palette} class="swatch original" class:on={!palette} title={t("Each template's own colors")} onclick={() => (palette = null)}>{t("Own")}</button>
+          {#each PALETTES as entry (entry.id)}
+            <button type="button" role="radio" aria-checked={palette === entry.id} aria-label={t(entry.name)} title={t(entry.name)} class="swatch" class:on={palette === entry.id} style:background={fillCss(entry.bg)} onclick={() => (palette = entry.id)}>
+              <span style:background={entry.accent}></span>
+            </button>
+          {/each}
+        </div>
+        <select class="fonts" aria-label={t("Fonts")} value={fonts ?? ""} onchange={(event) => (fonts = event.currentTarget.value || null)}>
+          <option value="">{t("Each template's own fonts")}</option>
+          {#each FONT_PAIRS as pair (pair.id)}<option value={pair.id}>{t(pair.name)}</option>{/each}
+        </select>
       </div>
-      <select class="fonts" aria-label={t("Fonts")} value={fonts ?? ""} onchange={(event) => (fonts = event.currentTarget.value || null)}>
-        <option value="">{t("Each template's own fonts")}</option>
-        {#each FONT_PAIRS as pair (pair.id)}<option value={pair.id}>{t(pair.name)}</option>{/each}
-      </select>
-    </div>
-    {#if palette || fonts}<p class="hint">{t("Colors and fonts change every template except the hand-made Featured ones.")}</p>{/if}
+      {#if palette || fonts}<p class="hint">{t("Colors and fonts change every template except the hand-made Featured ones.")}</p>{/if}
+    </details>
   </div>
 
-  <div class="scroll">
-    {#if shelves}
-      {#if all.some((entry) => entry.featured)}
-        <section>
-          <header><h3>{t("Featured")}</h3></header>
-          <div class="grid">{#each all.filter((entry) => entry.featured).slice(0, wide ? 10 : 4) as entry (entry.id)}{@render card(entry)}{/each}</div>
-        </section>
-      {/if}
-      {#each TEMPLATE_CATEGORIES as category (category)}
-        <section>
-          <header>
-            <h3>{#if category === "Camp"}<Icon name="folder" size={14} />{t("Camp")}{:else}{t(category)}{/if}</h3>
-            <button type="button" class="more" onclick={() => open(category)}>{tn(counts.get(category) ?? 0, "See all {n}", "See all {n}")}</button>
-          </header>
-          <div class="grid">{#each all.filter((entry) => entry.category === category && (!entry.featured || category === "Camp")).slice(0, wide ? 5 : 2) as entry (entry.id)}{@render card(entry)}{/each}</div>
-        </section>
-      {/each}
-    {:else}
-      <p class="count">{tn(matches.length, "{n} template", "{n} templates")}</p>
-      <div class="grid">{#each matches.slice(0, limit) as entry (entry.id)}{@render card(entry)}{/each}</div>
-      {#if matches.length > limit}<button type="button" class="show-more" onclick={() => (limit += 60)}>{t("Show more")}</button>{/if}
-      {#if !matches.length}<p class="empty">{t("No templates match. Try another word, or another kind of page.")}</p>{/if}
-    {/if}
-
-    {#if packs.length && (shelves || view === "Downloads")}
-      <section class="packs">
-        <header><h3>{t("More templates to download")}</h3></header>
-        {#if packError}<p class="error" role="alert">{packError}</p>{/if}
-        {#each packs as pack (pack.id)}
-          <div class="pack">
-            <div>
-              <strong>{pack.name}</strong>
-              <span>{pack.description}</span>
-              <small>{tn(pack.count, "{n} template", "{n} templates")}</small>
-            </div>
-            {#if added.includes(pack.id)}
-              <button type="button" class="pack-btn" onclick={() => removePack(pack)}>{t("Remove")}</button>
-            {:else}
-              <button type="button" class="pack-btn add" disabled={loading === pack.id} onclick={() => addPack(pack)}>{loading === pack.id ? t("Downloading…") : t("Add")}</button>
-            {/if}
-          </div>
-        {/each}
+  <div class="scroll" bind:this={scroll}>
+    {#if selected}
+      <section class="template-preview" aria-label={t("Preview")}>
+        <header>
+          <button type="button" class="pack-btn" onclick={() => void back()}>{t("Back to templates")}</button>
+          <h3>{t(selected.name)}</h3>
+          <button type="button" class="pack-btn add" bind:this={useButton} onclick={() => selected && pick(selected)}>{t("Use template")}</button>
+        </header>
+        <div class="large-preview" style:--preview-width={`min(100%, ${Math.min(830, aspect * 460)}px)`}>
+          <DeckThumb page={preview(selected)} />
+        </div>
       </section>
     {/if}
+    <div hidden={!!selected}>
+      {#if shelves}
+        {#if all.some((entry) => entry.featured)}
+          <section>
+            <header><h3>{t("Featured")}</h3></header>
+            <div class="grid">{#each all.filter((entry) => entry.featured).slice(0, wide ? 10 : 4) as entry (entry.id)}{@render card(entry)}{/each}</div>
+          </section>
+        {/if}
+        {#each TEMPLATE_CATEGORIES as category (category)}
+          <section>
+            <header>
+              <h3>{#if category === "Camp"}<Icon name="folder" size={14} />{t("Camp")}{:else}{t(category)}{/if}</h3>
+              <button type="button" class="more" onclick={() => open(category)}>{tn(counts.get(category) ?? 0, "See all {n}", "See all {n}")}</button>
+            </header>
+            <div class="grid">{#each all.filter((entry) => entry.category === category && (!entry.featured || category === "Camp")).slice(0, wide ? 5 : 2) as entry (entry.id)}{@render card(entry)}{/each}</div>
+          </section>
+        {/each}
+      {:else}
+        <p class="count">{tn(matches.length, "{n} template", "{n} templates")}</p>
+        <div class="grid">{#each matches.slice(0, limit) as entry (entry.id)}{@render card(entry)}{/each}</div>
+        {#if matches.length > limit}<button type="button" class="show-more" onclick={() => (limit += 60)}>{t("Show more")}</button>{/if}
+        {#if !matches.length}<p class="empty">{t("No templates match. Try another word, or another kind of page.")}</p>{/if}
+      {/if}
+
+      {#if packs.length && (shelves || view === "Downloads")}
+        <section class="packs">
+          <header><h3>{t("More templates to download")}</h3></header>
+          {#if packError}<p class="error" role="alert">{packError}</p>{/if}
+          {#each packs as pack (pack.id)}
+            <div class="pack">
+              <div>
+                <strong>{pack.name}</strong>
+                <span>{pack.description}</span>
+                <small>{tn(pack.count, "{n} template", "{n} templates")}</small>
+              </div>
+              {#if added.includes(pack.id)}
+                <button type="button" class="pack-btn" onclick={() => removePack(pack)}>{t("Remove")}</button>
+              {:else}
+                <button type="button" class="pack-btn add" disabled={loading === pack.id} onclick={() => addPack(pack)}>{loading === pack.id ? t("Downloading…") : t("Add")}</button>
+              {/if}
+            </div>
+          {/each}
+        </section>
+      {/if}
+    </div>
   </div>
   {#if onexpand}<button type="button" class="expand" onclick={onexpand}>{t("Open the full gallery")}</button>{/if}
 </div>
@@ -174,6 +212,11 @@
   .wide .chips { flex-wrap: wrap; overflow: visible; }
   .chips button { display: inline-flex; align-items: center; gap: 5px; flex: none; height: 28px; padding: 0 11px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
   .chips button.on { border-color: transparent; background: var(--accent); color: var(--on-accent, #fff); }
+  .customize summary { cursor: pointer; width: fit-content; color: var(--muted); font-size: 13px; }
+  .customize[open] summary { margin-bottom: 8px; }
+  .template-preview header { align-items: center; }
+  .template-preview h3 { flex: 1; }
+  .large-preview { width: var(--preview-width); margin: 14px auto; }
   .look { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .swatches { display: flex; gap: 5px; flex-wrap: wrap; flex: 1; min-width: 0; }
   .swatch { position: relative; width: 24px; height: 24px; padding: 0; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--ink) 25%, transparent); cursor: pointer; overflow: hidden; }
