@@ -16,6 +16,15 @@ export type Release = { version: string; date: string; highlights: Highlight[] }
 
 export const CHANGELOG: Release[] = [
   {
+    version: "0.6.20",
+    date: "2026-12-27",
+    highlights: [
+      { icon: "screens", title: msg("Output status stays visible"), text: msg("The Presenter Desk shows whether the output is open, closed or unavailable. Shared TV shows the presenter and when the TV is loading the next feed."), show: null },
+      { icon: "focus", title: msg("More room for Preview and Program"), text: msg("Use Focus in Program to enlarge both monitors. Idle Scripture activity takes up less space."), show: null },
+      { icon: "folder", title: msg("Preview a template before adding it"), text: msg("Open a full-size preview in the Studio gallery, then choose Use template. Fonts and palettes are under Customize."), show: null },
+    ],
+  },
+  {
     version: "0.6.19",
     date: "2026-12-26",
     highlights: [

@@ -40,7 +40,7 @@
     </div>
     <div class="row">
       <div class="row-copy" aria-live="polite">
-        <strong>{sharedTv.live ? t("Live from {name}", { name: sharedTv.live.name }) : t("Shared TV")}</strong>
+        <strong>{sharedTv.live ? t("Presenter · {name}", { name: sharedTv.live.name }) : t("Shared TV")}</strong>
         {#if sharedTv.pending}<span>{t("Waiting for the TV to load {name}", { name: sharedTv.pending.name })}</span>{/if}
       </div>
       <button type="button" class="btn primary" disabled={sharedTv.busy || !!sharedTv.requested || !sharedTv.name.trim()} onclick={() => void sharedTv.take(sharedTv.name)}>{t("Take Live")}</button>

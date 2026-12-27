@@ -26,7 +26,7 @@
   import { soundsLikeScripture } from "../../ai/verses";
   import { api } from "../../db/api";
   import type { BibleItem, PewPanel, PresentationItem, SearchHit, Sermon, SermonSection, TextStyle, VerseText } from "../../domain/types";
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import { fitBar } from "../../ui/fit-bar";
   import { canUse } from "../../platform/capabilities";
   import { bundledQuoteCatalog } from "../../bible/texts";
@@ -191,12 +191,20 @@
     return names.join(", ");
   });
   const displayLive = $derived(programSet && !session.programHeld && session.output.online);
+  const programStatus = $derived(!session.output.online ? (session.output.desired ? t("Main output unavailable") : t("Main output closed")) : session.programHeld ? t("Program held") : displayLive ? t("On main screen") : t("Main output blank"));
+  let activityOpen = $state<boolean | null>(null);
   const activeLayout = $derived(
     session.workspace.layouts.find((item) => item.id === session.workspace.activeLayoutId) ?? session.workspace.layouts[0],
   );
   const libraryVisible = $derived(panelOpen(activeLayout, LIBRARY_PANEL));
   const queueVisible = $derived(panelOpen(activeLayout, QUEUE_PANEL));
   const focus = $derived(session.workspace.pew.focus);
+  let focusButton = $state<HTMLButtonElement>();
+  async function toggleMonitorFocus() {
+    session.savePew({ focus: !focus });
+    await tick();
+    focusButton?.focus();
+  }
   const showLibrary = $derived(libraryVisible && !focus);
   const showReading = $derived(!focus);
   const showQueue = $derived(queueVisible && !focus);
@@ -222,6 +230,7 @@
   const placeQueue = $derived(panelShown(slots.queue));
   const placeRight = $derived(placeProgram || placeQueue);
   const movedPanels = $derived(!!session.workspace.pew.slots);
+  const showActivity = $derived(movedPanels || (activityOpen ?? (session.voice.status !== "idle" || session.captions.lines.length > 0 || goneCount > 0 || detections.length > 0)));
   let dragging = $state<PewPanel | null>(null);
   let dropPlace = $state<PewPanel | null>(null);
 
@@ -275,7 +284,7 @@
   }
 
   function onLibrarySplit(reported: number[]) {
-    if (applying || focus) return;
+    if (applying || focus || !showActivity) return;
     session.savePew({ librarySplit: mergeSplit(session.workspace.pew.librarySplit, reported) });
   }
 
@@ -853,11 +862,10 @@
       <button
         type="button"
         class="desk-btn live"
-        class:on-air={displayLive}
-        aria-label={displayLive ? t("On air. Send Preview to Program") : t("Go live: send Preview to Program")}
-        data-tip={`${displayLive ? t("On air: the audience sees Program") : programSet ? t("Program is set, but the audience window is closed") : t("Send Preview to Program")} (${keyOf("take")})`}
+        aria-label={t("Go live: send Preview to Program")}
+        data-tip={`${t("Send Preview to Program")} (${keyOf("take")})`}
         onclick={() => session.take()}
-      ><span class="pip"></span>{t("LIVE")}</button>
+      >{t("Go live")}</button>
       <!-- BLACK always shows: it is the button for when the wrong thing is up, and it stays lit while
            the screen is black. CLEAR shows too; hovering (or tabbing to) it drops CLEAR WORDS below it,
            so nothing in this row moves under the pointer. Every key works whether or not it shows. -->
@@ -973,19 +981,35 @@
       <PaneGroup direction="horizontal" onLayoutChange={onColumns}>
         {#if showLibrary}
           <Pane defaultSize={frozen.columns[0]} minSize={18} order={1}>
-            <div class="fill">
-              <PaneGroup direction="vertical" onLayoutChange={onLibrarySplit}>
-                <Pane defaultSize={frozen.librarySplit} minSize={20} order={1}>
-                  <div class="pb-split">
-{@render place("transcript")}
-{@render place("lists")}
-        </div>
-                </Pane>
-                <PaneResizer />
-                <Pane defaultSize={100 - frozen.librarySplit} minSize={24} order={2}>
-{@render place("scriptures")}
-                </Pane>
-              </PaneGroup>
+            <div class="fill library-stack">
+              {#if !movedPanels}<div class="activity-bar">
+                <button type="button" class="quiet" aria-expanded={showActivity} onclick={() => (activityOpen = !showActivity)}>
+                  <Icon name={showActivity ? "chevron-up" : "chevron-down"} size={14} /> {t("Scripture activity")}
+                </button>
+                {#if !showActivity}
+                  <button type="button" class="quiet" onclick={() => { activityOpen = true; void toggleVoice(); }}>
+                    <Icon name={voiceActive ? "mic-off" : "mic"} size={14} /> {voiceActive ? t("Stop listening") : t("Listen")}
+                  </button>
+                {/if}
+              </div>{/if}
+              <div class="library-body">
+                {#key showActivity}
+                  <PaneGroup direction="vertical" onLayoutChange={onLibrarySplit}>
+                    {#if showActivity}
+                      <Pane defaultSize={frozen.librarySplit} minSize={20} order={1}>
+                        <div class="pb-split">
+                          {@render place("transcript")}
+                          {@render place("lists")}
+                        </div>
+                      </Pane>
+                      <PaneResizer />
+                    {/if}
+                    <Pane defaultSize={showActivity ? 100 - frozen.librarySplit : 100} minSize={24} order={2}>
+                      {@render place("scriptures")}
+                    </Pane>
+                  </PaneGroup>
+                {/key}
+              </div>
             </div>
           </Pane>
           <PaneResizer />
@@ -1272,8 +1296,8 @@
 {#snippet panel_program()}
                 <section class="pb-panel output" class:on-air={displayLive}>
                   <header class="pb-head" role="group" aria-label={t("Drag to move this panel")} draggable={!focus} ondragstart={(event) => dragPanel(event, "program")} ondragend={endPanelDrag}>
-                    <span class="kicker program">{#if displayLive}<span class="pip on"></span>{/if}{t("Program")}</span>{#if newcomer && !(programSet && !displayLive)}<span class="kicker-hint">{t("what the congregation sees")}</span>{/if}
-                    {#if programSet && !displayLive}<span class="unseen" role="status" title={t("The audience can't see this")}>{t("Not on the screen")}</span>{/if}
+                    <span class="kicker program">{#if displayLive}<span class="pip" aria-hidden="true"></span>{/if}{t("Program")}</span>
+                    <span class="program-status" class:unseen={!session.output.online || session.programHeld} role="status">{programStatus}</span>
                     <button
                       type="button"
                       class="style-name"
@@ -1284,15 +1308,18 @@
                     </button>
                   </header>
                   <!-- A PDF scrolling on Program: the mouse wheel over the monitor scrolls the screen. -->
-                  <div class="monitor main" onwheel={(event) => { if (session.live.program.model.layout === "document") session.scrollProgramBy(event.deltaY / 500); }}><Screen model={session.live.program.model} sourceId={session.live.program.sourceId} feeds={session.cameraFeeds} hint={t("The audience sees nothing yet. Press LIVE (Space) to send Preview.")} /></div>
+                  <div class="monitor main" onwheel={(event) => { if (session.live.program.model.layout === "document") session.scrollProgramBy(event.deltaY / 500); }}><Screen model={session.live.program.model} sourceId={session.live.program.sourceId} feeds={session.cameraFeeds} hint={t("Press Go live to send Preview to Program.")} /></div>
                   <TimerControls compact />
                   <VideoControls />
                   <DocumentControls />
                   <footer class="output-tools">
                     <button type="button" class="lex" data-tip={t("The verse on Program in every installed Bible; pick one to show it in that version")} onclick={() => (sheet = sheet === "versions" ? null : "versions")}>{@render icon("bible")} {t("Versions")}</button>
+                    <button type="button" class="lex" bind:this={focusButton} aria-pressed={focus}
+                      aria-label={t("Focus Preview and Program")} data-tip={t("Focus Preview and Program")} onclick={toggleMonitorFocus}>
+                      <Icon name="focus" size={14} /> {t("Focus")}
+                    </button>
                     <!-- On Program, these change the screen at once (the arrow keys only change Preview). -->
                     <span class="steppers live-steps">
-                      <span class="steps-label">{t("Live")}</span>
                       <button type="button" aria-label={t("Previous, straight to the screen")} data-tip={t("Previous, straight to the screen (the ← key only changes Preview)")} onclick={() => void stepOutput(-1)}>{@render icon("chevron-left")}</button>
                       <button type="button" aria-label={t("Next, straight to the screen")} data-tip={t("Next, straight to the screen (the → key only changes Preview)")} onclick={() => void stepOutput(1)}>{@render icon("chevron-right")}</button>
                     </span>
@@ -1409,7 +1436,8 @@
     position: relative;
     z-index: 5;
   }
-  /* Three groups: where you are (desk + mode), what goes out (output + LIVE/BLACK/CLEAR), and tools. */
+  .pb-bar:global(.squeeze-3) { flex-wrap: wrap; }
+  /* Three groups: desk and mode, output actions, and tools. */
   .pb-left { display: flex; align-items: center; gap: 10px; flex: none; }
   /* Segmented switch: never shrinks, so every mode stays visible; the tools give way instead. */
   .pb-modes {
@@ -1449,44 +1477,9 @@
     z-index: 2;
     background: var(--desk);
   }
-  .live { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-width: 92px; letter-spacing: 0.08em; }
-  .live.on-air { background: #ff1414; border-color: #ff1414; animation: live-glow 1.4s ease-in-out infinite; }
-  .live.on-air .pip { animation: live-blink 1s steps(1, end) infinite; }
+  .live { display: inline-flex; align-items: center; justify-content: center; min-width: 88px; }
   .pip { width: 7px; height: 7px; border-radius: 50%; background: white; position: relative; display: inline-block; flex: none; }
-  .pip.on::after, .live.on-air .pip::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border-radius: 50%;
-    animation: live-ring 1.6s ease-out infinite;
-  }
-  .pip.on::after { animation-name: live-ring-red; }
   .kicker .pip { background: var(--live); margin-right: 6px; vertical-align: 1px; }
-  @keyframes live-ring {
-    0% { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.7); }
-    70% { box-shadow: 0 0 0 8px rgba(255, 255, 255, 0); }
-    100% { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0); }
-  }
-  @keyframes live-ring-red {
-    0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--live) 75%, transparent); }
-    70% { box-shadow: 0 0 0 8px transparent; }
-    100% { box-shadow: 0 0 0 0 transparent; }
-  }
-  @keyframes live-glow {
-    0%, 100% { box-shadow: 0 0 0 0 rgba(255, 20, 20, 0.55), 0 0 10px 0 rgba(255, 20, 20, 0.35); }
-    50% { box-shadow: 0 0 0 6px rgba(255, 20, 20, 0), 0 0 22px 4px rgba(255, 20, 20, 0.55); }
-  }
-  @keyframes live-blink {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.25; }
-  }
-  @keyframes program-beam {
-    0%, 100% { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--live) 45%, transparent), 0 0 0 0 transparent; }
-    50% { box-shadow: inset 0 0 0 2px var(--live), 0 0 18px 0 color-mix(in srgb, var(--live) 45%, transparent); }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .live.on-air, .pip.on::after, .live.on-air .pip::after, .live.on-air .pip, .pb-panel.output.on-air { animation: none; }
-  }
   .pb-tools { display: flex; align-items: center; gap: 3px; margin-left: 4px; padding-left: 8px; border-left: 1px solid var(--line); flex: none; }
   .pb-tools > button {
     width: var(--tool-size);
@@ -1583,6 +1576,11 @@
   }
   .pb-grid :global([data-pane-resizer]:hover::after),
   .pb-grid :global([data-pane-resizer][data-active]::after) { background: var(--accent); }
+  .library-stack { display: flex; flex-direction: column; gap: 6px; }
+  .activity-bar { display: flex; justify-content: space-between; padding: 0 6px; min-height: 30px; align-items: center; }
+  .activity-bar button { display: inline-flex; gap: 5px; align-items: center; }
+  .library-body { flex: 1; min-height: 0; }
+  .program-status { margin-inline-start: auto; font-size: 11px; white-space: nowrap; color: var(--muted); }
   .pb-split { height: 100%; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 0 4px; }
   .pb-panel {
     height: 100%;
@@ -1750,10 +1748,9 @@
   .kicker { font-size: 11px; font-weight: 650; letter-spacing: 0.14em; text-transform: uppercase; }
   .kicker-hint { margin-left: 8px; color: var(--muted); font-size: 11px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .kicker.plain { font-size: 12px; letter-spacing: 0; text-transform: none; }
-  .kicker.program { color: var(--live-text); }
+  .output.on-air .kicker.program { color: var(--live-text); }
   .pb-panel.preview { border-style: dashed; }
-  .pb-panel.output { border-color: color-mix(in srgb, var(--live) 40%, var(--line)); }
-  .pb-panel.output.on-air { border-color: var(--live); animation: program-beam 1.8s ease-in-out infinite; }
+  .pb-panel.output.on-air { border-color: var(--live); }
   .style-name {
     margin-left: auto;
     border: 0;
@@ -1768,7 +1765,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .output-tools { justify-content: space-between; padding-bottom: 10px; flex: none; position: relative; z-index: 1; }
+  .output-tools { justify-content: space-between; flex-wrap: wrap; gap: 4px; padding-bottom: 10px; flex: none; position: relative; z-index: 1; }
   .lex, .steppers button {
     height: 32px;
     border-radius: 8px;
@@ -1809,7 +1806,6 @@
   /* A narrow Program column keeps the warning and drops the look's name (it comes back once the screen shows). */
   .pb-panel.output { container-type: inline-size; }
   @container (max-width: 380px) { .unseen ~ .style-name { display: none; } }
-  .live-steps .steps-label { font-size: 11px; font-weight: 750; letter-spacing: 0.06em; text-transform: uppercase; color: var(--live, #e5484d); }
   .live-steps button { border-color: color-mix(in srgb, var(--live, #e5484d) 45%, var(--line)); }
   .steppers button { width: 32px; padding: 0; justify-content: center; }
   .queue button { padding: 8px 10px; }
@@ -1850,8 +1846,6 @@
   @container desk (max-width: 1320px) {
     .pb-bar :global(.wide-only) { display: none; }
     .now-audio-name { padding: 0 7px; }
-  }
-  @container desk (max-width: 1180px) {
     .pb-bar { gap: 6px; }
     .pb-left { gap: 6px; }
     .clears .desk-btn { padding-inline: 8px; }
