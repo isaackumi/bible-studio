@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { memoryRooms } from "./rooms.ts";
+import { memoryRooms, type RoomNamespace } from "./rooms.ts";
 import { handleSharedTv } from "./shared-tv.ts";
 
 const origin = "https://example.test";
@@ -8,7 +8,22 @@ const source = (name: string, host: number) => ({ name, url: `http://192.168.1.$
 afterEach(() => vi.useRealTimers());
 
 it("keeps the original presenter until the TV confirms the current takeover", async () => {
-  const rooms = memoryRooms();
+  const backing = memoryRooms();
+  const rooms: RoomNamespace = {
+    idFromName: backing.idFromName,
+    get(id) {
+      const room = backing.get(id);
+      return {
+        async fetch(input, init) {
+          const request = new Request(input, init);
+          const response = await room.fetch(request);
+          const location = response.headers.get("location");
+          // A Cloudflare stub can follow a redirect into another request on the same object.
+          return location && request.redirect === "follow" ? room.fetch(location) : response;
+        },
+      };
+    },
+  };
   const request = async (path: string, body?: object) => {
     const result = await handleSharedTv(new Request(origin + path, body ? { method: "POST", body: JSON.stringify(body) } : undefined), rooms, origin);
     if (!result) throw new Error("Unmatched route");
@@ -18,6 +33,7 @@ it("keeps the original presenter until the TV confirms the current takeover", as
   const path = `/v1/shared-tv/${setup.code}`;
   const pair = { invite: setup.invite };
   const opened = await request(`/shared-tv/${setup.code}`);
+  expect(opened.status).toBe(302);
   const viewer = { viewer: new URL(opened.headers.get("location")!).hash.slice(1) };
   const status = async () => (await request(`${path}/status`, pair)).json();
   expect(opened.headers.get("location")).toContain("192.168.1.2");
