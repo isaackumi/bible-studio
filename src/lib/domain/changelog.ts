@@ -16,6 +16,15 @@ export type Release = { version: string; date: string; highlights: Highlight[] }
 
 export const CHANGELOG: Release[] = [
   {
+    version: "0.6.21",
+    date: "2026-12-28",
+    highlights: [
+      { icon: "mic", title: msg("Follow the singing"), text: msg("Match sung words to a saved song and advance the lyrics on Preview or follow the song already live."), show: null },
+      { icon: "search", title: msg("Find a song from a lyric line"), text: msg("Type a line or edit what the microphone heard. Search your library first, then try the web, SongSelect or your configured AI assistant."), show: null },
+      { icon: "lyrics", title: msg("Prepare lyrics for live use"), text: msg("Review captured words in a song draft, or arrange pasted lyrics into sections with chorus repeats in order."), show: null },
+    ],
+  },
+  {
     version: "0.6.20",
     date: "2026-12-27",
     highlights: [
