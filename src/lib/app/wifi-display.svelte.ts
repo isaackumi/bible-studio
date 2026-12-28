@@ -61,10 +61,12 @@ class WifiDisplay {
     }
   };
   private stopWatching: (() => void) | null = null;
+  private starting: Promise<void> | null = null;
   private sendTimer: ReturnType<typeof setTimeout> | undefined;
   private countTimer: ReturnType<typeof setInterval> | undefined;
   private beatTimer: ReturnType<typeof setInterval> | undefined;
-  private sent = "";
+  private writes = Promise.resolve();
+  private sent: { frame: string; folderPicture: string | null } | null = null;
 
   /** Turned on before: on again after a restart, so a TV left on picks the screen back up. */
   resume = () => {
@@ -78,8 +80,13 @@ class WifiDisplay {
 
   toggle = () => (this.on ? this.stop() : this.start());
 
-  start = async () => {
-    if (this.on) return;
+  start = () => {
+    if (this.on) return Promise.resolve();
+    this.starting ??= this.startOutput().finally(() => { this.starting = null; });
+    return this.starting;
+  };
+
+  private async startOutput() {
     let status = await api.startRemoteLan();
     for (let i = 0; i < 8 && !status.listening; i += 1) {
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -102,14 +109,13 @@ class WifiDisplay {
     // Every change to Program goes out (the newest wins); a TV asks for it about once a second.
     this.stopWatching = $effect.root(() => {
       $effect(() => {
-        const canvas = session.outputCanvas();
-        const { model, sourceId } = session.live.program;
-        const folderPicture = sourceId?.startsWith("picture:") ? sourceId.slice("picture:".length) : null;
-        // Screens that are TVs on the Wi-Fi get their job too: each TV shows what its job lets through.
-        const screens = session.screensForNow().filter((screen) => screen.displayKey === WIFI_SCREEN).map(({ id, role, also, between }) => ({ id, role, also, between }));
-        const frame = JSON.stringify({ model: lanSafe(model), aspect: canvas.width / canvas.height, screens });
+        const { frame, folderPicture } = this.programPacket();
         clearTimeout(this.sendTimer);
-        this.sendTimer = setTimeout(() => void this.send(frame, folderPicture), 120);
+        this.sendTimer = setTimeout(() => {
+          void this.writeScreen(frame, folderPicture).catch((error) => {
+            this.error = error instanceof Error ? error.message : String(error);
+          });
+        }, 120);
       });
     });
     // Program may stay the same a long while: every ten seconds this says the app is still drawing
@@ -134,6 +140,22 @@ class WifiDisplay {
         })
         .catch(() => {});
     }, 3000);
+  }
+
+  private programPacket() {
+    const canvas = session.outputCanvas();
+    const { model, sourceId } = session.live.program;
+    const folderPicture = sourceId?.startsWith("picture:") ? sourceId.slice("picture:".length) : null;
+    const screens = session.screensForNow().filter((screen) => screen.displayKey === WIFI_SCREEN).map(({ id, role, also, between }) => ({ id, role, also, between }));
+    const frame = JSON.stringify({ model: lanSafe(model), aspect: canvas.width / canvas.height, screens });
+    return { frame, folderPicture };
+  }
+
+  /** Make Program available before the shared TV starts loading this computer's feed. */
+  publishProgram = () => {
+    clearTimeout(this.sendTimer);
+    const { frame, folderPicture } = this.programPacket();
+    return this.writeScreen(frame, folderPicture);
   };
 
   stop = async () => {
@@ -144,14 +166,13 @@ class WifiDisplay {
     clearTimeout(this.sendTimer);
     clearInterval(this.countTimer);
     clearInterval(this.beatTimer);
-    this.sent = "";
 
     try {
       localStorage.removeItem(KEY);
     } catch {
       // Ignore.
     }
-    await invoke("lan_screen", { frame: null, folderPicture: null }).catch(() => {});
+    await this.writeScreen(null, null).catch(() => {});
   };
 
   /** Tell the server where this computer is on the Wi-Fi today, so the TV's bookmark still lands here. */
@@ -173,15 +194,16 @@ class WifiDisplay {
     }
   };
 
-  private send = async (frame: string, folderPicture: string | null) => {
-    if (!this.on || frame === this.sent) return;
-    try {
+  private writeScreen(frame: string | null, folderPicture: string | null) {
+    // A handoff must wait for any older write before it publishes the new frame.
+    const write = this.writes.then(async () => {
+      if (frame !== null && (!this.on || (frame === this.sent?.frame && folderPicture === this.sent.folderPicture))) return;
       await invoke("lan_screen", { frame, folderPicture });
-      this.sent = frame;
-    } catch (error) {
-      this.error = error instanceof Error ? error.message : String(error);
-    }
-  };
+      this.sent = frame === null ? null : { frame, folderPicture };
+    });
+    this.writes = write.catch(() => {});
+    return write;
+  }
 
   /** The address a TV opens: the whole screen, or one screen's (Settings › Screens) with its job. */
   urlFor = (screenId?: string) => (this.url && screenId ? `${this.url}&screen=${screenId}` : this.url);

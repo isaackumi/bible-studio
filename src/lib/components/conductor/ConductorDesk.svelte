@@ -133,7 +133,7 @@
   async function throwLever() {
     thrown = true;
     lever = 1;
-    await session.take();
+    await session.goLive();
     setTimeout(() => {
       lever = 0;
       thrown = false;

@@ -55,8 +55,16 @@ export async function sharedTvAction(storage: Storage, action: string, input: Re
   if (action === "take") {
     const next = source(input);
     if (!next) return json(400, { error: "Start Wi-Fi output on this computer first." });
-    await storage.put("shared-tv", { ...state, pending: { ...next, expires: Date.now() + HOLD_MS } });
-    return json(200, { id: next.id });
+    if (next.url === state.live.url) {
+      // The existing feed already gets Program. A new take from it supersedes a pending switch.
+      const live = { ...state.live, name: next.name };
+      if (pending || live.name !== state.live.name) await storage.put("shared-tv", { ...state, live, pending: undefined });
+      return json(200, { id: live.id, live });
+    }
+    if (next.url === pending?.url) return json(200, { id: pending.id, live: state.live, pending });
+    const handoff = { ...next, expires: Date.now() + HOLD_MS };
+    await storage.put("shared-tv", { ...state, pending: handoff });
+    return json(200, { id: next.id, live: state.live, pending: handoff });
   }
   if (action === "ready") {
     if (!pending || input.id !== pending.id) return json(409, { error: "This handoff expired or was replaced." });

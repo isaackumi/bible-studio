@@ -2,7 +2,7 @@ import { serverCall, SITE_URL } from "../domain/billing";
 import { t } from "../i18n/core";
 import { wifiDisplay } from "./wifi-display.svelte";
 
-type Source = { id: string; name: string };
+type Source = { id: string; name: string; url: string };
 type Status = { live: Source; pending?: Source };
 type Pairing = { code: string; invite: string; url: string };
 const KEY = "cs-shared-tv";
@@ -62,7 +62,7 @@ class SharedTv {
 
   private async address() {
     await wifiDisplay.start();
-    if (!wifiDisplay.url) throw new Error(wifiDisplay.error || t("Start Wi-Fi output on this computer first."));
+    if (!wifiDisplay.on || !wifiDisplay.url) throw new Error(wifiDisplay.error || t("Start Wi-Fi output on this computer first."));
     return wifiDisplay.url;
   }
 
@@ -95,12 +95,17 @@ class SharedTv {
     this.apply(answer.data);
   });
 
-  take = (name: string) => this.run(async () => {
+  take = (name = this.name) => this.run(async () => {
     const pairing = this.pairing;
     if (!pairing) return;
-    const answer = await serverCall<{ id: string }>(`/v1/shared-tv/${pairing.code}/take`, { invite: pairing.invite, url: await this.address(), name });
+    const url = await this.address();
+    await wifiDisplay.publishProgram();
+    if (!wifiDisplay.on) throw new Error(t("Start Wi-Fi output on this computer first."));
+    const answer = await serverCall<{ id: string } & Partial<Status>>(`/v1/shared-tv/${pairing.code}/take`, { invite: pairing.invite, url, name });
     if (!answer.ok) throw new Error(answer.error);
-    this.requested = answer.data.id;
+    const { id, live, pending } = answer.data;
+    this.requested = id;
+    if (live) this.apply({ live, pending });
   });
 
   leave = () => {

@@ -230,15 +230,14 @@
 
   async function transition() {
     rememberTransition();
-    if (kind === "cut") await session.cut();
-    else await session.take();
+    await session.goLive(kind === "cut" ? "cut" : "take");
   }
 
   async function fade(ms: number) {
     kind = "fade";
     duration = ms;
     rememberTransition();
-    await session.take();
+    await session.goLive();
   }
 
   function pickScene(id: string) {
@@ -412,7 +411,7 @@
         <button type="button" class="desk-btn live" data-tip={`${t("Show Preview to the audience, with the chosen transition")} (${keyOf("take")})`} onclick={() => void transition()}>
           <Icon name="play" size={16} /> {t("GO LIVE")}
         </button>
-        <button type="button" class="desk-btn" data-tip={`${t("Switch instantly, no transition")} (${keyOf("cut")})`} onclick={() => session.cut()}>
+        <button type="button" class="desk-btn" data-tip={`${t("Switch instantly, no transition")} (${keyOf("cut")})`} onclick={() => session.goLive("cut")}>
           <Icon name="scissors" size={16} /> {t("CUT")}
         </button>
       {/if}
@@ -497,7 +496,7 @@
       <button type="button" class="desk-btn live" data-tip={t("Show Preview to the audience, with the chosen transition")} onclick={() => void transition()}>
         <Icon name="play" size={16} /> {t("GO LIVE")}
       </button>
-      <button type="button" class="desk-btn" data-tip={t("Switch instantly, no transition")} onclick={() => session.cut()}>
+      <button type="button" class="desk-btn" data-tip={t("Switch instantly, no transition")} onclick={() => session.goLive("cut")}>
         <Icon name="scissors" size={16} /> {t("CUT")}
       </button>
       <button type="button" class="desk-btn" data-tip={t("Fade Preview in over the set duration")} onclick={() => void fade(duration)}>

@@ -5761,6 +5761,7 @@ export const es: Readonly<Record<string, string>> = {
   "Live from {name}": "En directo desde {name}",
   "Waiting for the TV to load {name}": "Esperando a que el televisor cargue la señal de {name}",
   "Shared TV": "Televisor compartido",
+  "Press Go live on any paired computer to send its Preview to this TV.": "Pulsa Salir en vivo en cualquier ordenador vinculado para enviar su vista previa a este televisor.",
   "Connecting to the shared TV…": "Conectando con el televisor compartido…",
   "Presenter name": "Nombre del presentador",
   "Other operators see this name when you take the TV live.": "Los demás operadores ven este nombre cuando tomas el control del televisor.",

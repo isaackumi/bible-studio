@@ -98,7 +98,7 @@
   {#if free}
     <div class="free-bar" role="status">
       <span class="free-copy"><strong>{session.previewBible?.reference}</strong><em>{t("On Preview, not in the service")}</em></span>
-      <button type="button" class="act live" onclick={() => void session.take()} title={t("Send it to the screen (Space)")}>{t("LIVE")}</button>
+      <button type="button" class="act live" onclick={() => void session.goLive()} title={t("Send it to the screen (Space)")}>{t("LIVE")}</button>
       {#if justAdded}
         <button type="button" class="act" onclick={removeAdded} title={t("Take it out of the running order again")}><Icon name="check" size={12} /> {t("Added")} · {t("Remove")}</button>
       {:else}

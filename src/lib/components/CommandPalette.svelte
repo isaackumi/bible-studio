@@ -69,7 +69,7 @@
     const listening = session.voice.status === "listening" || session.voice.status === "starting";
     const production = session.workspace.appearance.desk === "obs";
     const entries: Entry[] = [
-      { id: "a-live", group: "Actions", label: msg("Go LIVE"), detail: msg("Send Preview to the screen"), icon: "play", run: () => session.take(), words: "take show send program", keys: keyOf("take") },
+      { id: "a-live", group: "Actions", label: msg("Go LIVE"), detail: msg("Send Preview to the screen"), icon: "play", run: () => session.goLive(), words: "take show send program", keys: keyOf("take") },
       { id: "a-clear", group: "Actions", label: msg("Clear the screen"), detail: msg("Back to the theme"), icon: "close", run: () => session.clear(), words: "clear empty", keys: keyOf("clear") },
       { id: "a-black", group: "Actions", label: msg("Black screen"), icon: "moon", run: () => session.black(), words: "black dark blackout", keys: keyOf("black") },
       { id: "a-logo", group: "Actions", label: msg("Show the logo"), icon: "logo", run: () => session.logo(), words: "logo church name" },
