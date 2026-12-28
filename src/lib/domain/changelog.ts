@@ -16,6 +16,15 @@ export type Release = { version: string; date: string; highlights: Highlight[] }
 
 export const CHANGELOG: Release[] = [
   {
+    version: "0.6.23",
+    date: "2026-12-28",
+    highlights: [
+      { icon: "screens", title: msg("One press to take the shared TV"), text: msg("Press Go live on a paired computer to send its Preview to the shared TV."), show: null },
+      { icon: "transition", title: msg("Keep the picture up during a handoff"), text: msg("The TV keeps showing the current computer until the new picture is ready."), show: null },
+      { icon: "play", title: msg("Keep presenting on the same feed"), text: msg("Slide changes from the active computer go through the connection the TV already opened."), show: null },
+    ],
+  },
+  {
     version: "0.6.22",
     date: "2026-12-28",
     highlights: [

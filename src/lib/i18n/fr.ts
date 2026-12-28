@@ -5901,4 +5901,10 @@ export const fr: Readonly<Record<string, string>> = {
   "Open Presenter for desks and side panels. Find audio, streaming, overlays and settings under Tools.": "Ouvrez Présentation pour accéder aux bureaux et aux panneaux latéraux. Retrouvez l’audio, la diffusion, les superpositions et les réglages dans Outils.",
   "Program actions beside Black": "Les actions du direct à côté de Noir",
   "Use the arrow beside Black to clear the screen, show the logo or undo.": "Utilisez la flèche à côté de Noir pour effacer l’écran, afficher le logo ou annuler.",
+  "One press to take the shared TV": "Prenez la main sur la télé en un clic",
+  "Press Go live on a paired computer to send its Preview to the shared TV.": "Cliquez sur Passer à l’écran depuis un ordinateur associé pour afficher son aperçu sur la télé partagée.",
+  "Keep the picture up during a handoff": "L’image reste visible pendant le relais",
+  "The TV keeps showing the current computer until the new picture is ready.": "La télé continue d’afficher l’ordinateur actuel jusqu’à ce que la nouvelle image soit prête.",
+  "Keep presenting on the same feed": "Continuez à présenter sur la même connexion",
+  "Slide changes from the active computer go through the connection the TV already opened.": "Les changements de diapositive de l’ordinateur actif passent par la connexion déjà ouverte sur la télé.",
 };

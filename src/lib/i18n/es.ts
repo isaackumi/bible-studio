@@ -5820,4 +5820,10 @@ export const es: Readonly<Record<string, string>> = {
   "Open Presenter for desks and side panels. Find audio, streaming, overlays and settings under Tools.": "Abre Presentación para acceder a las mesas y los paneles laterales. Encuentra el audio, la transmisión, las superposiciones y los ajustes en Herramientas.",
   "Program actions beside Black": "Acciones de Programa junto a Negro",
   "Use the arrow beside Black to clear the screen, show the logo or undo.": "Usa la flecha junto a Negro para borrar la pantalla, mostrar el logotipo o deshacer.",
+  "One press to take the shared TV": "Toma el control del televisor con un botón",
+  "Press Go live on a paired computer to send its Preview to the shared TV.": "Pulsa Salir en vivo en un ordenador vinculado para mostrar su vista previa en el televisor compartido.",
+  "Keep the picture up during a handoff": "La imagen sigue a la vista durante el cambio",
+  "The TV keeps showing the current computer until the new picture is ready.": "El televisor sigue mostrando el ordenador actual hasta que la imagen nueva esté lista.",
+  "Keep presenting on the same feed": "Sigue presentando con la misma conexión",
+  "Slide changes from the active computer go through the connection the TV already opened.": "Los cambios de diapositiva del ordenador activo usan la conexión abierta en el televisor.",
 };
