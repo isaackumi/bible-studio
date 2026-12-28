@@ -12,7 +12,7 @@ describe("where is", () => {
   });
 
   it("finds the place a question asks for", () => {
-    expect(first("how do I turn the screen black?")).toBe("BLACK and CLEAR");
+    expect(first("how do I turn the screen black?")).toBe("Black and Program actions");
     expect(first("where is the projector")).toBe("The audience screen");
     expect(first("where is the song library")).toBe("Your song library");
     expect(findPlaces("where are my songs")[0]?.tour).toBe("songs");

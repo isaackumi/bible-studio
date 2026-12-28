@@ -9,6 +9,7 @@
     className = "desk-btn icon",
     align = "right",
     tour,
+    onopen,
     trigger,
     children,
   }: {
@@ -20,6 +21,7 @@
     align?: "left" | "right";
     /** A fixed name for guided tours to find this button by, whatever the language. */
     tour?: string;
+    onopen?: () => void;
     trigger: Snippet;
     children: Snippet<[() => void]>;
   } = $props();
@@ -27,8 +29,10 @@
   let open = $state(false);
   let root = $state<HTMLDivElement | undefined>();
   let button = $state<HTMLButtonElement | undefined>();
+  let menu = $state<HTMLDivElement | undefined>();
 
   function close() {
+    if (menu?.contains(document.activeElement)) button?.focus();
     open = false;
   }
 
@@ -38,6 +42,7 @@
 
   function onKey(event: KeyboardEvent) {
     if (!open || event.key !== "Escape") return;
+    event.preventDefault();
     event.stopPropagation();
     open = false;
     button?.focus();
@@ -56,11 +61,15 @@
     aria-haspopup="menu"
     aria-expanded={open}
     data-tour={tour}
-    data-tip={open ? undefined : tip}
-    onclick={() => (open = !open)}
+    data-tip={open || !tip ? undefined : tip}
+    onkeydown={onKey}
+    onclick={() => {
+      if (!open) onopen?.();
+      open = !open;
+    }}
   >{@render trigger()}</button>
   {#if open}
-    <div class="menu" class:align-left={align === "left"} role="menu" tabindex="-1" aria-label={label} onkeydown={onKey}>
+    <div bind:this={menu} class="menu" class:align-left={align === "left"} role="menu" tabindex="-1" aria-label={label} onkeydown={onKey}>
       {@render children(close)}
     </div>
   {/if}
@@ -83,8 +92,7 @@
     box-shadow: 0 12px 32px rgb(0 0 0 / 0.35);
   }
   .menu.align-left { right: auto; left: 0; }
-  .menu :global([role="menuitem"]),
-  .menu :global([role="menuitemcheckbox"]) {
+  .menu :global(:is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"])) {
     display: flex;
     align-items: center;
     gap: 10px;
@@ -100,10 +108,9 @@
     text-align: left;
     white-space: nowrap;
   }
-  .menu :global([role="menuitem"]:hover),
-  .menu :global([role="menuitemcheckbox"]:hover) { background: var(--field); }
-  .menu :global([role="menuitemcheckbox"][aria-checked="true"]) { color: var(--accent-text); }
-  .menu :global([role="menuitemcheckbox"][aria-checked="true"])::after { content: "✓"; margin-left: auto; padding-left: 12px; }
+  .menu :global(:is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]):hover) { background: var(--field); }
+  .menu :global(:is([role="menuitemcheckbox"], [role="menuitemradio"])[aria-checked="true"]) { color: var(--accent-text); }
+  .menu :global(:is([role="menuitemcheckbox"], [role="menuitemradio"])[aria-checked="true"])::after { content: "✓"; margin-left: auto; padding-left: 12px; }
   .menu :global(.menu-sep) { height: 1px; margin: 4px 2px; background: var(--line); }
   .menu :global(.menu-label) { margin: 4px 10px 2px; font-size: 11px; font-weight: 650; color: var(--muted); }
   .menu :global(.menu-note) { margin: 2px 10px 6px; font-size: 12px; color: var(--muted); white-space: normal; }

@@ -16,6 +16,15 @@ export type Release = { version: string; date: string; highlights: Highlight[] }
 
 export const CHANGELOG: Release[] = [
   {
+    version: "0.6.22",
+    date: "2026-12-28",
+    highlights: [
+      { icon: "screens", title: msg("A quieter Presenter toolbar"), text: msg("See TV status, Go live and Black at a glance."), show: null },
+      { icon: "layout", title: msg("Tools grouped in menus"), text: msg("Open Presenter for desks and side panels. Find audio, streaming, overlays and settings under Tools."), show: null },
+      { icon: "more", title: msg("Program actions beside Black"), text: msg("Use the arrow beside Black to clear the screen, show the logo or undo."), show: null },
+    ],
+  },
+  {
     version: "0.6.21",
     date: "2026-12-28",
     highlights: [

@@ -8,6 +8,8 @@
   import ToolMenu from "./ToolMenu.svelte";
   import { msg, t, tn } from "../i18n/core";
 
+  let { quiet = false }: { quiet?: boolean } = $props();
+
   // One toolbar control for the audience output: its status on the button, the output actions in the menu.
   // The TV over Wi-Fi: its own chunk, loaded just after the desk starts (it keeps the desk's start-up small).
   let wifiDisplay = $state<(typeof import("../app/wifi-display.svelte"))["wifiDisplay"] | null>(null);
@@ -30,8 +32,18 @@
   const desk = $derived(audienceDeskLine(session.output, isDesktop()));
   const tvWatching = $derived(wifiDisplay?.on ? wifiDisplay.watching : 0);
   const showing = $derived(session.output.online || tvWatching > 0);
-  const outputState = $derived(session.output.online ? t("On screen") : tvWatching ? tn(tvWatching, "{n} watching", "{n} watching") : wifiDisplay?.on ? t("Waiting for TV") : session.output.desired ? t("Output unavailable") : t("Output closed"));
-  const destination = $derived(session.output.online ? session.output.displays.find((display) => display.audience)?.name : wifiDisplay?.on ? t("TV over Wi-Fi") : "");
+  const outputState = $derived.by(() => {
+    if (sharedTv?.requested) return t("Waiting for TV");
+    if (session.output.online) return t("On screen");
+    if (tvWatching) return tn(tvWatching, "{n} watching", "{n} watching");
+    if (wifiDisplay?.on) return t("Waiting for TV");
+    return session.output.desired ? t("Output unavailable") : t("Output closed");
+  });
+  const destination = $derived.by(() => {
+    if (sharedTv?.requested) return t("Shared TV");
+    if (session.output.online) return session.output.displays.find((display) => display.audience)?.name;
+    return wifiDisplay?.on ? t("TV over Wi-Fi") : "";
+  });
   const outputLabel = $derived(destination ? `${destination} · ${outputState}` : outputState);
   const external = $derived(session.output.displays.find((display) => !display.primary));
   const fullscreen = $derived(profile?.outputMode === "fullscreen");
@@ -44,19 +56,20 @@
 
 <ToolMenu
   label={t("Audience output")}
-  tip={outputLabel}
-  className={unseen ? "desk-btn output-trigger unseen" : "desk-btn output-trigger"}
+  tip={sharedTv?.error || outputLabel}
+  className={`desk-btn output-trigger${quiet ? " ghost quiet" : ""}${unseen ? " unseen" : ""}`}
 >
   {#snippet trigger()}
     <span class="lamp" class:on={showing} class:warn={unseen} aria-hidden="true"></span>
-    <span class="output-label" role="status" aria-live="polite">{#if destination}<span class="destination">{destination} · </span>{/if}{outputState}</span>
+    <span class="output-label" role="status" aria-live="polite">{#if destination && !quiet}<span class="destination">{destination} · </span>{/if}{outputState}</span>
     {#if ndiOn || session.ndi.status === "error" || session.ndiKey.status === "on"}
       <span class="ndi" class:live={ndiWatchers > 0} class:bad={session.ndi.status === "error"} title={session.ndi.status === "error" ? session.ndi.message : tn(ndiWatchers, "NDI: {n} receiver watching", "NDI: {n} receivers watching")}>NDI{#if ndiWatchers}<b>{ndiWatchers}</b>{/if}</span>
     {/if}
     <Icon name="chevron-down" size={14} />
   {/snippet}
   {#snippet children(close)}
-    {#if desk.line}<p class="menu-note">{desk.title} · {desk.line}</p>{/if}
+    <p class="menu-note">{outputLabel}</p>
+    {#if session.output.online}<p class="menu-note">{desk.line}</p>{/if}
     {#if session.output.desired}
       <button type="button" role="menuitem" onclick={() => { session.closeAudience(); close(); }}>{t("Close output")}</button>
       {#if !session.output.online}
@@ -121,10 +134,12 @@
 
 <style>
   :global(.output-trigger) { max-width: min(260px, 28vw); flex-shrink: 0; }
+  :global(.output-trigger.quiet) { max-width: 100%; padding-inline: 8px; letter-spacing: 0; }
   .lamp { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--line); }
   .lamp.on { background: var(--presence);  }
   .lamp.warn { background: #f5a524;  }
-  :global(.output-trigger.unseen) { border-color: #f5a524 !important; color: var(--warn-text) !important; background: color-mix(in srgb, #f5a524 12%, var(--field)) !important; }
+  :global(.output-trigger.unseen:not(.quiet)) { border-color: #f5a524 !important; color: var(--warn-text) !important; background: color-mix(in srgb, #f5a524 12%, var(--field)) !important; }
+  :global(.output-trigger.quiet.unseen) { color: var(--warn-text); }
   .ndi { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 18px; padding: 0 5px; border: 1px solid var(--line); border-radius: 5px; font-size: 11px; font-weight: 800; letter-spacing: 0.02em; color: var(--muted); }
   .ndi.live { border-color: color-mix(in srgb, var(--presence) 60%, var(--line)); color: var(--presence-text); }
   .ndi.bad { border-color: #e5484d; color: #e5484d; }
