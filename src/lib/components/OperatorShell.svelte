@@ -28,6 +28,10 @@
   import ObsDesk from "./obs/ObsDesk.svelte";
   import PewDesk from "./pew/PewDesk.svelte";
 
+  const production = $derived(session.workspace.appearance.desk === "obs" && session.entitled("production"));
+  const conductor = $derived(session.workspace.appearance.desk === "conductor");
+  let presenterBarHeight = $state(0);
+
   // The desk's language: its lines are loaded first and the desk switches once they are here, so it
   // never shows half one language. The last one is remembered on this computer, so a French desk
   // starts loading French before the settings are even read.
@@ -230,17 +234,17 @@
 <svelte:window onkeydown={onKeyDown} />
 
 {#if session.ready}
-  <div class="app pb-app" class:docked={audienceRoom.open || pictures.open}>
+  <div class="app pb-app" class:docked={audienceRoom.open || pictures.open} style:--desk-bar-height={!production && !conductor && presenterBarHeight ? `${presenterBarHeight}px` : undefined}>
     <!-- The Production Desk is a Premium feature: on Free (or after a trial) the Presenter Desk shows. -->
-    {#if session.workspace.appearance.desk === "obs" && session.entitled("production")}
+    {#if production}
       <ObsDesk />
-    {:else if session.workspace.appearance.desk === "conductor"}
+    {:else if conductor}
       <!-- Its own chunk: only churches that choose the Conductor Desk load it. -->
       {#await import("./conductor/ConductorDesk.svelte") then { default: ConductorDesk }}
         <ConductorDesk />
       {/await}
     {:else}
-      <PewDesk />
+      <PewDesk bind:toolbarHeight={presenterBarHeight} />
     {/if}
     <FindOverlay />
     {#if session.settingsOpen}

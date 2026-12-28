@@ -4,16 +4,32 @@
   import { pictures } from "../app/pictures.svelte";
   import { isDesktop } from "../platform/runtime";
   import Icon from "./Icon.svelte";
+  import ToolMenu from "./ToolMenu.svelte";
   import { t, tn } from "../i18n/core";
   import { keys } from "../platform/os";
 
-  // Two small groups, so the bar stays short: which desk (Presenter, Conductor or Production), and what opens
-  // beside it (the design studio, Audience, Pictures). Only the desk in use and an open drawer say
-  // their name; the rest are icons with their name on hover, and every name shows on a very wide bar.
-  let { compact = false }: { compact?: boolean } = $props();
+  let { compact = false, collapsed = false }: { compact?: boolean; collapsed?: boolean } = $props();
 
   const production = $derived(session.workspace.appearance.desk === "obs" && session.entitled("production"));
   const conductor = $derived(session.workspace.appearance.desk === "conductor");
+  const desks = $derived([
+    {
+      name: t("Presenter"), label: t("Presenter Desk"), icon: "pew", active: !production && !conductor,
+      tip: t("Presenter Desk: scripture, songs and sermons"),
+      select: () => session.setAppearance({ desk: "pewbeam" }),
+    },
+    {
+      name: t("Conductor"), label: t("Conductor Desk"), icon: "transition", active: conductor,
+      tip: t("Conductor Desk: Next and Live side by side, a lever to go live"),
+      select: () => session.setAppearance({ desk: "conductor" }),
+    },
+    {
+      name: t("Production"), label: t("Production Desk"), icon: "obs", active: production,
+      tip: t("Production Desk: scenes, cameras and video"),
+      select: () => { if (session.requireFeature("production")) session.setAppearance({ desk: "obs" }); },
+    },
+  ]);
+  const current = $derived(desks.find((desk) => desk.active) ?? desks[0]!);
   // The cloud copy at a glance, on computers that sync: synced, syncing, offline, or needing a look.
   const cloud = $derived(session.cloud && !["off", "free", "signedOut"].includes(session.cloud.status) ? session.cloud : null);
   const cloudTip = $derived(
@@ -37,56 +53,126 @@
   $effect(() => {
     if (session.entitled("audience")) audienceRoom.resume();
   });
+  const deskLabel = $derived(waiting ? `${current.label} · ${t("Audience: {n} waiting", { n: waiting })}` : current.label);
 </script>
 
-<nav class="desk-switch" class:compact aria-label={t("Desk")}>
-  <div class="group" role="group" aria-label={t("Desk")}>
-    <button type="button" class:on={!production && !conductor} aria-label={t("Presenter Desk")} aria-pressed={!production && !conductor} data-tip={t("Presenter Desk: scripture, songs and sermons")} onclick={() => session.setAppearance({ desk: "pewbeam" })}>
-      <Icon name="pew" size={16} />
-      <span class="name">{t("Presenter")}</span>
+{#snippet deskChoices(close: (() => void) | null)}
+  {#each desks as desk (desk.icon)}
+    <button
+      type="button"
+      role={close ? "menuitemradio" : undefined}
+      class:on={!close && desk.active}
+      aria-label={desk.label}
+      aria-checked={close ? desk.active : undefined}
+      aria-pressed={close ? undefined : desk.active}
+      data-tip={desk.tip}
+      onclick={() => { desk.select(); close?.(); }}
+    >
+      <Icon name={desk.icon} size={16} />
+      <span class:name={!close}>{desk.name}</span>
     </button>
-    <button type="button" class:on={conductor} aria-label={t("Conductor Desk")} aria-pressed={conductor} data-tip={t("Conductor Desk: Next and Live side by side, a lever to go live")} onclick={() => session.setAppearance({ desk: "conductor" })}>
-      <Icon name="transition" size={16} />
-      <span class="name">{t("Conductor")}</span>
+  {/each}
+{/snippet}
+
+{#snippet drawers(close: (() => void) | null)}
+  <button
+    type="button"
+    role={close ? "menuitem" : undefined}
+    class:on={!close && !!session.studio}
+    aria-label={t("Design studio")}
+    data-tip={keys(t("Design studio: slides, templates, lower thirds, gradients and icons (⌘K, then type “design”)"))}
+    onclick={() => { session.openStudio(); close?.(); }}
+  >
+    <Icon name="stage" size={16} />
+    <span class:name={!close}>{close ? t("Design studio") : t("Studio")}</span>
+  </button>
+  <button
+    type="button"
+    role={close ? "menuitemcheckbox" : undefined}
+    class:on={!close && audienceRoom.open}
+    aria-label={waiting ? t("Audience: {n} waiting", { n: waiting }) : t("Audience")}
+    aria-checked={close ? audienceRoom.open : undefined}
+    aria-pressed={close ? undefined : audienceRoom.open}
+    data-tip={t("Audience: live Q&A, quizzes, Bible games and polls on people's phones")}
+    onclick={() => {
+      if (audienceRoom.open) audienceRoom.hide();
+      else audienceRoom.show();
+      close?.();
+    }}
+  >
+    <Icon name="users" size={16} />
+    <span class:name={!close}>{t("Audience")}</span>
+    {#if waiting}<span class="count" aria-hidden="true">{waiting > 99 ? "99+" : waiting}</span>{/if}
+  </button>
+  {#if isDesktop()}
+    <button
+      type="button"
+      role={close ? "menuitemcheckbox" : undefined}
+      class:on={!close && pictures.open}
+      aria-label={t("Pictures")}
+      aria-checked={close ? pictures.open : undefined}
+      aria-pressed={close ? undefined : pictures.open}
+      data-tip={t("Pictures: show a folder of pictures, or run it as a slideshow")}
+      onclick={() => {
+        if (pictures.open) pictures.hide();
+        else pictures.show();
+        close?.();
+      }}
+    >
+      <Icon name="media" size={16} />
+      <span class:name={!close}>{t("Pictures")}</span>
+      {#if pictures.slideshow.running}<span class="dot" class:paused={pictures.slideshow.paused} aria-hidden="true"></span>{/if}
     </button>
-    <button type="button" class:on={production} aria-label={t("Production Desk")} aria-pressed={production} data-tip={t("Production Desk: scenes, cameras and video")} onclick={() => session.requireFeature("production") && session.setAppearance({ desk: "obs" })}>
-      <Icon name="obs" size={16} />
-      <span class="name">{t("Production")}</span>
-    </button>
-  </div>
-  <div class="group" role="group" aria-label={t("Open beside the desk")}>
-    <!-- Not a desk: the design studio opens over whichever desk is showing. -->
-    <button type="button" class:on={!!session.studio} aria-label={t("Design studio")} data-tip={keys(t("Design studio: slides, templates, lower thirds, gradients and icons (⌘K, then type “design”)"))} onclick={() => session.openStudio()}>
-      <Icon name="stage" size={16} />
-      <span class="name">{t("Studio")}</span>
-    </button>
-    <!-- The congregation's phones: Q&A, quizzes and polls (a drawer beside the desk). -->
-    <button type="button" class:on={audienceRoom.open} aria-label={waiting ? t("Audience: {n} waiting", { n: waiting }) : t("Audience")} aria-pressed={audienceRoom.open} data-tip={t("Audience: live Q&A, quizzes, Bible games and polls on people's phones")} onclick={() => (audienceRoom.open ? audienceRoom.hide() : audienceRoom.show())}>
-      <Icon name="users" size={16} />
-      <span class="name">{t("Audience")}</span>
-      {#if waiting}<span class="count" aria-hidden="true">{waiting > 99 ? "99+" : waiting}</span>{/if}
-    </button>
-    <!-- Pictures straight from a folder, and slideshows (a drawer, like Audience). Folders need the desktop app. -->
-    {#if isDesktop()}
-      <button type="button" class:on={pictures.open} aria-label={t("Pictures")} aria-pressed={pictures.open} data-tip={t("Pictures: show a folder of pictures, or run it as a slideshow")} onclick={() => (pictures.open ? pictures.hide() : pictures.show())}>
-        <Icon name="media" size={16} />
-        <span class="name">{t("Pictures")}</span>
-        {#if pictures.slideshow.running}<span class="dot" class:paused={pictures.slideshow.paused} aria-hidden="true"></span>{/if}
-      </button>
-    {/if}
-  </div>
+  {/if}
+{/snippet}
+
+{#snippet cloudButton(close: (() => void) | null)}
   {#if cloud}
-    <div class="group" role="group" aria-label={t("Cloud sync")}>
-      <button type="button" class="cloud" aria-label={cloudTip} data-tip={cloudTip} onclick={() => session.openSettings("account")}>
-        <Icon name="cloud" size={16} />
-        {#if cloud.status !== "idle"}<span class="dot" class:busy={cloud.status === "syncing"} class:paused={cloud.status === "offline"} class:bad={cloud.status !== "syncing" && cloud.status !== "offline"} aria-hidden="true"></span>{/if}
-      </button>
+    <button type="button" role={close ? "menuitem" : undefined} class="cloud" aria-label={cloudTip} data-tip={cloudTip} onclick={() => { session.openSettings("account"); close?.(); }}>
+      <Icon name="cloud" size={16} />
+      {#if close}{t("Cloud sync")}{/if}
+      {#if cloud.status !== "idle"}<span class="dot" class:busy={cloud.status === "syncing"} class:paused={cloud.status === "offline"} class:bad={cloud.status !== "syncing" && cloud.status !== "offline"} aria-hidden="true"></span>{/if}
+    </button>
+  {/if}
+{/snippet}
+
+<nav class="desk-switch" class:compact aria-label={t("Desk")}>
+  {#if collapsed}
+    <ToolMenu label={deskLabel} tip={t("Desk")} className="desk-btn ghost desk-picker" align="left">
+      {#snippet trigger()}
+        {current.name}
+        {#if waiting}<span class="dot" aria-hidden="true"></span>{/if}
+        <Icon name="chevron-down" size={13} />
+      {/snippet}
+      {#snippet children(close)}
+        {@render deskChoices(close)}
+        <div class="menu-sep"></div>
+        {@render drawers(close)}
+        {#if cloud}
+          <div class="menu-sep"></div>
+          {@render cloudButton(close)}
+        {/if}
+      {/snippet}
+    </ToolMenu>
+  {:else}
+    <div class="group" role="group" aria-label={t("Desk")}>
+      {@render deskChoices(null)}
     </div>
+    <div class="group" role="group" aria-label={t("Open beside the desk")}>
+      {@render drawers(null)}
+    </div>
+    {#if cloud}
+      <div class="group" role="group" aria-label={t("Cloud sync")}>
+        {@render cloudButton(null)}
+      </div>
+    {/if}
   {/if}
 </nav>
 
 <style>
   .desk-switch { gap: 6px; }
+  .desk-switch :global(.desk-picker) { border-color: transparent; background: transparent; color: var(--ink); font-size: 13px; }
+  .desk-switch :global(.desk-picker:is(:hover, [aria-expanded="true"])) { background: var(--field); }
   /* Each group is one pill, like the page tabs beside it. */
   .group { display: flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: calc(var(--radius-control) + 2px); background: var(--field); }
   .desk-switch .group button { height: calc(var(--tool-size) - 6px); min-width: calc(var(--tool-size) - 6px); padding: 0 8px; border: 1px solid transparent; background: transparent; justify-content: center; }

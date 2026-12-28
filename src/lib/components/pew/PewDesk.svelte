@@ -27,8 +27,8 @@
   import { api } from "../../db/api";
   import type { BibleItem, PewPanel, PresentationItem, SearchHit, Sermon, SermonSection, TextStyle, VerseText } from "../../domain/types";
   import { tick, untrack } from "svelte";
-  import { fitBar } from "../../ui/fit-bar";
   import { canUse } from "../../platform/capabilities";
+  import { isDesktop } from "../../platform/runtime";
   import { bundledQuoteCatalog } from "../../bible/texts";
   import { isOnlineTranslation, WORDS_TRANSLATION } from "../../bible/online-bibles";
   import { buildQuoteIndex, chooseHeard, detectVerse, searchQuotes, type QuoteIndex } from "../../voice/detect";
@@ -49,6 +49,8 @@
   import { LIBRARY_PANEL, QUEUE_PANEL, defaultSlots, mergeColumns, mergeSplit, panelOpen, swapPanels } from "../../workspace/pew";
   import { t } from "../../i18n/core";
   import { keys } from "../../platform/os";
+
+  let { toolbarHeight = $bindable(0) }: { toolbarHeight?: number } = $props();
 
   type Mode = "scriptures" | "songs" | "sermon" | "service";
   let mode = $state<Mode>("scriptures");
@@ -828,65 +830,48 @@
   /** The quick message to the stage (its own small dialog, not Settings). */
   let stageMessageOpen = $state(false);
   let overlaysOpen = $state(false);
+
+  type ToolSection = "screen" | "broadcast" | "switcher";
+  let toolSection = $state<ToolSection | null>(null);
+  let toolBack = $state<HTMLButtonElement>();
+  const toolLinks: Partial<Record<ToolSection, HTMLButtonElement>> = {};
+  const switcherName = $derived(session.workspace.switcher.kind === "vmix" ? "vMix" : "OBS");
+  const musicPlaying = $derived(!!session.audio.current && (session.audio.playing || session.audio.fading));
+
+  async function showToolSection(next: ToolSection | null) {
+    const previous = toolSection;
+    toolSection = next;
+    await tick();
+    if (next) toolBack?.focus();
+    else if (previous) toolLinks[previous]?.focus();
+  }
 </script>
 
 <svelte:window onkeydown={onModeKey} />
 
 <div class="pb" class:focus>
-  <header class="pb-bar" use:fitBar>
+  <header class="pb-bar" bind:offsetHeight={toolbarHeight}>
     <div class="pb-left">
-      <DeskSwitcher compact />
+      <DeskSwitcher collapsed />
       <nav class="pb-modes" aria-label={t("Library")}>
         {#each modes as entry, index (entry.id)}
+          {@const feature = PAGE_FEATURE[entry.id]}
+          {@const locked = !!feature && !session.entitled(feature)}
           <button
             type="button"
             class:on={mode === entry.id}
+            aria-label={locked ? `${entry.label} · ${t("Premium")}` : entry.label}
             aria-pressed={mode === entry.id}
             aria-keyshortcuts={`Alt+${index + 1}`}
             data-tip={t("{label} (Alt+{index})", { label: entry.label, index: index + 1 })}
             onclick={() => pickMode(entry.id)}
-          >{entry.label}{#if PAGE_FEATURE[entry.id] && !session.entitled(PAGE_FEATURE[entry.id]!)}<em class="lock">{t("Premium")}</em>{/if}</button>
+          >{entry.label}{#if locked}<Icon name="lock" size={12} />{/if}</button>
         {/each}
       </nav>
     </div>
-    <div class="pb-actions">
-      {#if !session.controlsAudience}
-        <button type="button" class="desk-btn" data-tip={t("Send to the audience from this window")} onclick={() => session.claimAudience()}>{t("Take control")}</button>
-      {/if}
-      <OutputMenu />
-      {#if session.liveOnClick || session.serviceRunning}
-        <!-- Auto LIVE: while the service runs a click or an arrow goes straight to the audience. A
-             switch beside LIVE that says which it is, on or off, and turns either way. -->
-        <button type="button" role="switch" aria-checked={session.liveOnClick} class="desk-btn auto-live" class:off={!session.liveOnClick} data-tip={session.liveOnClick ? t("Auto LIVE is on: a click or an arrow goes straight to the audience. Click for Preview first.") : t("Auto LIVE is off: a click goes to Preview, and LIVE sends it. Click to send clicks straight to the audience.")} onclick={() => session.setLiveOnClick(!session.liveOnClick)}><span class="switch-knob" aria-hidden="true"></span>{t("Auto LIVE")}</button>
-      {/if}
-      <button
-        type="button"
-        class="desk-btn live"
-        aria-label={t("Go live: send Preview to Program")}
-        data-tip={`${t("Send Preview to Program")} (${keyOf("take")})`}
-        onclick={() => session.take()}
-      >{t("Go live")}</button>
-      <!-- BLACK always shows: it is the button for when the wrong thing is up, and it stays lit while
-           the screen is black. CLEAR shows too; hovering (or tabbing to) it drops CLEAR WORDS below it,
-           so nothing in this row moves under the pointer. Every key works whether or not it shows. -->
-      <button type="button" class="desk-btn danger" class:lit={isBlack} aria-pressed={isBlack} data-tip={`${isBlack ? t("The screen is black now") : t("Black program")} (${keyOf("black")})`} onclick={() => session.black()}>{t("BLACK")}</button>
-      <span class="clears" role="group" aria-label={t("Clear")}>
-        <span class="clears-more">
-          <span class="clears-row">
-            <button type="button" class="desk-btn ghost" data-tip={`${t("Clear the words; the background, camera or video stays")} (${keyOf("clear-words")})`} aria-label={t("Clear words")} onclick={() => void session.clearWords()}>{t("CLEAR WORDS")}</button>
-          </span>
-        </span>
-        <button type="button" class="desk-btn ghost clears-main" data-tip={`${t("Clear everything back to the theme")} (${keyOf("clear")})`} onclick={() => session.clear()}>{t("CLEAR")}</button>
-      </span>
-      <!-- LOGO, as on the other desks: the L key had no button, so an accidental L had no visible cause. -->
-      <button type="button" class="desk-btn ghost" data-tip={`${t("Logo on Program")} (${keyOf("logo")})`} onclick={() => session.logo()}>{t("LOGO")}</button>
-      <!-- The wrong thing went up: put back what the audience saw before, without the keyboard. Its
-           place is kept while there is nothing to undo, so LIVE and BLACK never shift. -->
-      <button type="button" class="desk-btn ghost undo-slot" class:idle={!session.canUndoProgram} disabled={!session.canUndoProgram} aria-hidden={!session.canUndoProgram} tabindex={session.canUndoProgram ? 0 : -1} data-tip={`${t("Put back what the audience saw before")} (⌘Z)`} onclick={() => void session.undoProgram()}>{t("Undo")}</button>
-    </div>
     <nav class="pb-tools" aria-label={t("Tools")}>
-      <button type="button" class="desk-btn icon" aria-label={t("Go to anything")} data-tip={keys(t("Go to a page, song, verse, part or setting (⌘K)"))} onclick={() => (session.commandOpen = true)}><Icon name="search" size={16} /></button>
-      <ToolMenu label={t("View")} tip={t("Panels, monitors and focus")} tour="view">
+      <button type="button" class="desk-btn ghost icon" aria-label={t("Go to anything")} data-tip={keys(t("Go to a page, song, verse, part or setting (⌘K)"))} onclick={() => (session.commandOpen = true)}><Icon name="search" size={16} /></button>
+      <ToolMenu label={t("View")} tip={t("Panels, monitors and focus")} tour="view" className="desk-btn ghost icon">
         {#snippet trigger()}<Icon name="view" size={16} />{/snippet}
         {#snippet children(close)}
           <button type="button" role="menuitemcheckbox" aria-checked={libraryVisible} onclick={() => session.togglePanel(LIBRARY_PANEL)}>
@@ -917,48 +902,96 @@
           </button>
         {/snippet}
       </ToolMenu>
-      {#if session.audio.current && (session.audio.playing || session.audio.fading)}
-        <span class="now-audio">
-          <button type="button" class="now-audio-name" aria-label={t("Audio: {name}", { name: session.audio.current.name })} data-tip={t("Audio: playlists and the player")} onclick={() => session.openAudio()}><Icon name="audio" size={13} /><span class="chip-name">{session.audio.current.name.replace(/\.[a-z0-9]+$/i, "")}</span></button>
-          <button type="button" class="now-audio-btn" aria-label={t("Pause the music")} data-tip={t("Pause")} onclick={() => void session.audio.toggle()}><Icon name="square" size={12} /></button>
-        </span>
-      {:else}
-        <button type="button" class="desk-btn icon" aria-label={t("Audio")} data-tip={t("Audio: walk-in music, backing tracks, playlists")} onclick={() => session.openAudio()}><Icon name="audio" size={16} /></button>
+      {#if musicPlaying && session.audio.current}
+        <button type="button" class="desk-btn ghost icon music-playing" aria-label={t("Pause the music")} data-tip={`${t("Pause the music")} · ${session.audio.current.name}`} onclick={() => void session.audio.toggle()}><Icon name="pause" size={16} /></button>
       {/if}
-      <BroadcastMenu />
-      <SwitcherMenu />
-      <ToolMenu label={t("On the screen")} tip={onScreenTip} on={onScreenCount > 0}>
-        {#snippet trigger()}<Icon name="layers" size={16} />{#if onScreenCount}<span class="tool-dot">{onScreenCount}</span>{/if}{/snippet}
+      <BroadcastMenu activeOnly />
+      <SwitcherMenu activeOnly />
+      <ToolMenu label={t("Tools")} tip={onScreenCount ? onScreenTip : ""} tour="more" className="desk-btn ghost tools-trigger" onopen={() => (toolSection = null)}>
+        {#snippet trigger()}{t("Tools")}{#if onScreenCount}<span class="tools-dot" aria-hidden="true"></span>{/if}<Icon name="chevron-down" size={13} />{/snippet}
         {#snippet children(close)}
-          <p class="menu-label">{t("Over what is live")}</p>
-          <button type="button" role="menuitem" onclick={() => { alertsOpen = true; close(); }}>{@render icon("alerts")} {t("Alert…")}{#if session.alert}<span class="menu-state on">{t("On")}</span>{/if}</button>
-          <button type="button" role="menuitemcheckbox" aria-checked={session.captionsOn} onclick={() => { void session.setCaptions(!session.captionsOn); close(); }}>{@render icon("captions")} {t("Live captions")}</button>
-          <button type="button" role="menuitem" onclick={() => { overlaysOpen = true; close(); }}>{@render icon("layers")} {t("Overlays…")}{#if overlaysOn}<span class="menu-state on">{overlaysOn}</span>{/if}</button>
-          <div class="menu-sep"></div>
-          <p class="menu-label">{t("For the people on stage")}</p>
-          <button type="button" role="menuitem" onclick={() => { stageMessageOpen = true; close(); }}>{@render icon("stage")} {t("Message to the stage…")}{#if session.stageMessage}<span class="menu-state on">{t("On")}</span>{/if}</button>
-        {/snippet}
-      </ToolMenu>
-      <ToolMenu label={t("More")} tip={t("Displays, look, help and settings")} tour="more">
-        {#snippet trigger()}<Icon name="more" size={16} />{/snippet}
-        {#snippet children(close)}
-          <p class="menu-label">{t("Screens and look")}</p>
-          <button type="button" role="menuitem" onclick={() => { session.openSettings("displays"); close(); }}>{@render icon("outputs")} {t("Displays…")}</button>
-          <button type="button" role="menuitem" onclick={() => { session.openSettings("themes"); close(); }}>{@render icon("themes")} {t("Themes…")}</button>
-          <div class="menu-sep"></div>
-          <p class="menu-label">{t("Service")}</p>
-          <button type="button" role="menuitem" onclick={() => { session.macrosOpen = true; close(); }}>{@render icon("play")} {t("Macros…")}</button>
-          <div class="menu-sep"></div>
-          <p class="menu-label">{t("Help")}</p>
-          <button type="button" role="menuitem" data-tour="tours" onclick={() => { close(); session.tourHubOpen = true; }}>{@render icon("help")} {t("Guided tours…")}</button>
-          <button type="button" role="menuitem" onclick={() => { close(); session.startTour(mode); }}>{@render icon("help")} {t("Tour this page")}</button>
-          <button type="button" role="menuitem" onclick={() => { sheet = sheet === "help" ? null : "help"; close(); }}>{@render icon("help")} {t("How this desk works")}</button>
-          <div class="menu-sep"></div>
-          <button type="button" role="menuitem" onclick={() => { session.openSettings("ready"); close(); }}>{@render icon("check")} {t("Readiness check…")}</button>
-          <button type="button" role="menuitem" onclick={() => { session.openSettings("appearance"); close(); }}>{@render icon("settings")} {t("Settings…")} <span class="menu-key">{keys("⌘,")}</span></button>
+          {#if toolSection}
+            <button bind:this={toolBack} type="button" role="menuitem" onclick={() => void showToolSection(null)}>{@render icon("chevron-left")} {t("Back")}</button>
+            <div class="menu-sep"></div>
+            {#if toolSection === "screen"}
+              <p class="menu-label">{t("Over what is live")}</p>
+              <button type="button" role="menuitem" onclick={() => { alertsOpen = true; close(); }}>{@render icon("alerts")} {t("Alert…")}{#if session.alert}<span class="menu-state">{t("On")}</span>{/if}</button>
+              <button type="button" role="menuitemcheckbox" aria-checked={session.captionsOn} onclick={() => { void session.setCaptions(!session.captionsOn); close(); }}>{@render icon("captions")} {t("Live captions")}</button>
+              <button type="button" role="menuitem" onclick={() => { overlaysOpen = true; close(); }}>{@render icon("layers")} {t("Overlays…")}{#if overlaysOn}<span class="menu-state">{overlaysOn}</span>{/if}</button>
+              <div class="menu-sep"></div>
+              <p class="menu-label">{t("For the people on stage")}</p>
+              <button type="button" role="menuitem" onclick={() => { stageMessageOpen = true; close(); }}>{@render icon("stage")} {t("Message to the stage…")}{#if session.stageMessage}<span class="menu-state">{t("On")}</span>{/if}</button>
+            {:else if toolSection === "broadcast"}
+              <BroadcastMenu closeMenu={close} />
+            {:else}
+              <SwitcherMenu closeMenu={close} />
+            {/if}
+          {:else}
+            <button bind:this={toolLinks.screen} type="button" role="menuitem" onclick={() => void showToolSection("screen")}>
+              {@render icon("layers")} {t("On the screen")}<span class="tool-next">{#if onScreenCount}<span class="menu-state">{onScreenCount}</span>{/if}<Icon name="chevron-right" size={13} /></span>
+            </button>
+            <button type="button" role="menuitem" onclick={() => { session.openAudio(); close(); }}>
+              {@render icon("audio")} {t("Audio")}{#if musicPlaying && session.audio.current}<span class="menu-key track-name">{session.audio.current.name.replace(/\.[a-z0-9]+$/i, "")}</span>{/if}
+            </button>
+            {#if isDesktop()}
+              <button bind:this={toolLinks.broadcast} type="button" role="menuitem" onclick={() => void showToolSection("broadcast")}>
+                {@render icon("video")} {t("Stream & record")}<span class="tool-next"><Icon name="chevron-right" size={13} /></span>
+              </button>
+            {/if}
+            {#if session.workspace.switcher.kind !== "none"}
+              <button bind:this={toolLinks.switcher} type="button" role="menuitem" onclick={() => void showToolSection("switcher")}>
+                {@render icon("obs")} {switcherName}<span class="tool-next"><Icon name="chevron-right" size={13} /></span>
+              </button>
+            {/if}
+            <div class="menu-sep"></div>
+            <button type="button" role="menuitem" onclick={() => { session.openSettings("displays"); close(); }}>{@render icon("outputs")} {t("Displays…")}</button>
+            <button type="button" role="menuitem" onclick={() => { session.openSettings("themes"); close(); }}>{@render icon("themes")} {t("Themes…")}</button>
+            <button type="button" role="menuitem" onclick={() => { session.macrosOpen = true; close(); }}>{@render icon("play")} {t("Macros…")}</button>
+            <button type="button" role="menuitem" onclick={() => { session.openSettings("appearance"); close(); }}>{@render icon("settings")} {t("Settings…")} <span class="menu-key">{keys("⌘,")}</span></button>
+            <div class="menu-sep"></div>
+            <button type="button" role="menuitem" data-tour="tours" onclick={() => { close(); session.tourHubOpen = true; }}>{@render icon("help")} {t("Guided tours…")}</button>
+            <button type="button" role="menuitem" onclick={() => { close(); session.startTour(mode); }}>{@render icon("help")} {t("Tour this page")}</button>
+            <button type="button" role="menuitem" onclick={() => { sheet = sheet === "help" ? null : "help"; close(); }}>{@render icon("help")} {t("How this desk works")}</button>
+            <button type="button" role="menuitem" onclick={() => { session.openSettings("ready"); close(); }}>{@render icon("check")} {t("Readiness check…")}</button>
+          {/if}
         {/snippet}
       </ToolMenu>
     </nav>
+    <div class="pb-actions">
+      {#if !session.controlsAudience}
+        <button type="button" class="desk-btn ghost" data-tip={t("Send to the audience from this window")} onclick={() => session.claimAudience()}>{t("Take control")}</button>
+      {/if}
+      <OutputMenu quiet />
+      {#if session.liveOnClick || session.serviceRunning}
+        <button type="button" role="switch" aria-checked={session.liveOnClick} class="desk-btn ghost auto-live" class:off={!session.liveOnClick} data-tip={session.liveOnClick ? t("Auto LIVE is on: a click or an arrow goes straight to the audience. Click for Preview first.") : t("Auto LIVE is off: a click goes to Preview, and LIVE sends it. Click to send clicks straight to the audience.")} onclick={() => session.setLiveOnClick(!session.liveOnClick)}><span class="switch-knob" aria-hidden="true"></span>{t("Auto LIVE")}</button>
+      {/if}
+      <div class="pb-take">
+        <button type="button" class="desk-btn live" aria-label={t("Go live: send Preview to Program")} data-tip={`${t("Send Preview to Program")} (${keyOf("take")})`} onclick={() => session.take()}>{t("Go live")}</button>
+        <div class="program-actions">
+          <button type="button" class="desk-btn danger" class:lit={isBlack} aria-pressed={isBlack} data-tip={`${isBlack ? t("The screen is black now") : t("Black program")} (${keyOf("black")})`} onclick={() => session.black()}>{t("Black")}</button>
+          <ToolMenu label={t("Program actions")} className="desk-btn ghost program-more">
+            {#snippet trigger()}<Icon name="chevron-down" size={14} />{/snippet}
+            {#snippet children(close)}
+              <button type="button" role="menuitem" data-tip={t("Clear everything back to the theme")} onclick={() => { void session.clear(); close(); }}>
+                {t("Clear")} <span class="menu-key">{keyOf("clear")}</span>
+              </button>
+              <button type="button" role="menuitem" data-tip={t("Clear the words; the background, camera or video stays")} onclick={() => { void session.clearWords(); close(); }}>
+                {t("Clear words")} <span class="menu-key">{keyOf("clear-words")}</span>
+              </button>
+              <button type="button" role="menuitem" onclick={() => { void session.logo(); close(); }}>
+                {t("Logo")} <span class="menu-key">{keyOf("logo")}</span>
+              </button>
+              {#if session.canUndoProgram}
+                <div class="menu-sep"></div>
+                <button type="button" role="menuitem" onclick={() => { void session.undoProgram(); close(); }}>
+                  {t("Undo")} <span class="menu-key">{undoKey}</span>
+                </button>
+              {/if}
+            {/snippet}
+          </ToolMenu>
+        </div>
+      </div>
+    </div>
   </header>
 
   {#if mode !== "service" && session.service && (session.serviceRunning || session.presenterPartId)}<ServiceStrip />{/if}
@@ -1404,12 +1437,10 @@
   /* Where LIVE will show Preview, with extra screens: quiet, one line, a way to Settings › Screens. */
   .shows-on { min-width: 0; margin-left: auto; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
   .shows-on:hover { color: var(--ink); }
-  /* Auto LIVE is on: said beside LIVE, in its colour. */
-  .auto-live { display: inline-flex; align-items: center; gap: 7px; border-color: color-mix(in srgb, #ff4d4d 55%, var(--line)); color: var(--live-text, #ff6b6b); font-size: 11px; font-weight: 750; letter-spacing: 0.02em; }
-  .auto-live.off { border-color: var(--line); color: var(--muted); }
-  /* A small switch: lit and to the right when on, grey and to the left when off. */
-  .switch-knob { position: relative; width: 22px; height: 12px; border-radius: 999px; background: currentColor; opacity: 0.9; }
-  .switch-knob::after { content: ""; position: absolute; top: 2px; left: 12px; width: 8px; height: 8px; border-radius: 50%; background: var(--panel); transition: left 160ms ease; }
+  .auto-live { padding-inline: 8px; letter-spacing: 0; }
+  .auto-live:not(.off) { color: var(--live-text); }
+  .switch-knob { position: relative; flex: none; width: 20px; height: 11px; border-radius: 999px; background: currentColor; }
+  .switch-knob::after { content: ""; position: absolute; top: 2px; left: 11px; width: 7px; height: 7px; border-radius: 50%; background: var(--desk); transition: left 160ms ease; }
   .auto-live.off .switch-knob { opacity: 0.5; }
   .auto-live.off .switch-knob::after { left: 2px; }
   @media (prefers-reduced-motion: reduce) { .switch-knob::after { transition: none; } }
@@ -1424,75 +1455,88 @@
     color: var(--ink);
     font-family: var(--font-ui);
     font-size: 13px;
+    position: relative;
+    container: desk / inline-size;
   }
   .pb-bar {
     display: flex;
     align-items: center;
-    flex-wrap: nowrap;
-    gap: 8px 10px;
-    padding: 6px calc(var(--panel-pad) + 2px);
+    flex-wrap: wrap;
+    gap: 5px 12px;
+    padding: 5px var(--panel-pad);
     min-height: var(--chrome-h);
     flex: none;
     position: relative;
-    z-index: 5;
+    z-index: 20;
   }
-  .pb-bar:global(.squeeze-3) { flex-wrap: wrap; }
-  /* Three groups: desk and mode, output actions, and tools. */
-  .pb-left { display: flex; align-items: center; gap: 10px; flex: none; }
-  /* Segmented switch: never shrinks, so every mode stays visible; the tools give way instead. */
-  .pb-modes {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    flex: none;
-    padding: 3px;
-    border: 1px solid var(--line);
-    border-radius: calc(var(--radius-control) + 3px);
-    background: var(--field);
-  }
+  .pb-left { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 3px 12px; min-width: 0; }
+  .pb-modes { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-width: 0; }
   .pb-modes button {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: var(--control-h);
+    padding: 0 9px;
     border: 0;
+    border-radius: var(--radius-control);
     background: transparent;
     color: var(--muted);
-    border-radius: var(--radius-control);
-    padding: 5px 14px;
-    font-weight: 560;
-    font-size: 14px;
-    flex: none;
+    font: inherit;
+    font-weight: 600;
+    white-space: nowrap;
   }
-  .pb-modes button:hover:not(.on) { background: var(--desk); color: var(--ink); }
-  /* White on the accent is 3.4:1 for the default orange: bold keeps it readable. */
-  .pb-modes button.on { background: var(--accent); color: var(--on-accent, #fff); font-weight: 750; }
-  .pb-modes .lock { margin-left: 6px; padding: 1px 5px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent-text); font-size: 11px; font-weight: 800; font-style: normal; letter-spacing: 0.04em; text-transform: uppercase; vertical-align: 1px; }
-  .pb-modes button.on .lock { background: rgb(255 255 255 / 0.22); color: white; }
+  .pb-modes button:hover { background: var(--field); color: var(--ink); }
+  .pb-modes button.on { color: var(--ink); font-weight: 700; }
+  .pb-modes button.on::after {
+    content: "";
+    position: absolute;
+    inset: auto 9px 1px;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--accent);
+  }
+  .pb-tools { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 2px; margin-inline-start: auto; min-width: 0; }
+  .pb-tools :global(.tool-menu > button) { position: relative; }
+  .pb-tools :global(.tools-trigger) { font-size: 13px; letter-spacing: 0; }
+  .pb-tools .music-playing { color: var(--presence-text); }
+  .tools-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+  .tool-next { display: inline-flex; align-items: center; gap: 7px; margin-inline-start: auto; color: var(--muted); }
+  .menu-state { margin-inline-start: auto; color: var(--accent-text); font-size: 11px; font-weight: 700; }
+  .track-name { max-width: 120px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .pb-actions {
-    margin-left: auto;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    flex-wrap: nowrap;
-    gap: 8px;
-    flex: none;
+    justify-content: flex-end;
+    gap: 4px 7px;
+    margin-inline-start: auto;
     min-width: 0;
     position: relative;
-    z-index: 2;
-    background: var(--desk);
   }
-  .live { display: inline-flex; align-items: center; justify-content: center; min-width: 88px; }
-  .pip { width: 7px; height: 7px; border-radius: 50%; background: white; position: relative; display: inline-block; flex: none; }
-  .kicker .pip { background: var(--live); margin-right: 6px; vertical-align: 1px; }
-  .pb-tools { display: flex; align-items: center; gap: 3px; margin-left: 4px; padding-left: 8px; border-left: 1px solid var(--line); flex: none; }
-  .pb-tools > button {
-    width: var(--tool-size);
-    height: var(--tool-size);
+  .pb-take { display: flex; align-items: center; flex: none; gap: 7px; }
+  .pb-take .live { min-width: 84px; padding-inline: 12px; letter-spacing: 0; }
+  .program-actions {
+    display: flex;
+    align-items: center;
+    height: var(--control-h);
     border: 1px solid var(--line);
     border-radius: var(--radius-control);
-    background: var(--field);
-    color: var(--ink);
-    display: grid;
-    place-items: center;
-    padding: 0;
   }
-  .pb-tools > button:hover { border-color: color-mix(in srgb, var(--ink) 35%, var(--line)); }
+  .program-actions .danger, .program-actions :global(.program-more) {
+    height: calc(var(--control-h) - 2px);
+    min-height: 0;
+    border: 0;
+  }
+  .program-actions .danger { border-radius: calc(var(--radius-control) - 1px) 0 0 calc(var(--radius-control) - 1px); letter-spacing: 0; }
+  .program-actions .danger.lit { box-shadow: inset 0 0 0 2px var(--live); }
+  .program-actions :global(.program-more) { width: 29px; padding: 0; border-inline-start: 1px solid var(--line); border-radius: 0 calc(var(--radius-control) - 1px) calc(var(--radius-control) - 1px) 0; }
+  .program-actions .danger:focus-visible, .program-actions :global(.program-more:focus-visible) { position: relative; z-index: 1; }
+  .pb-bar :global(.tool-menu > .menu) { max-width: min(360px, calc(100cqw - 2 * var(--panel-pad))); max-height: min(72vh, 470px); overflow-y: auto; }
+  .pb-bar :global(.tool-menu > .menu [role^="menuitem"]) { flex-shrink: 0; padding-block: 5px; white-space: normal; }
+  .pb-bar :global(.tool-menu > .menu .menu-note) { overflow-wrap: anywhere; }
+  .pip { width: 7px; height: 7px; border-radius: 50%; background: white; position: relative; display: inline-block; flex: none; }
+  .kicker .pip { background: var(--live); margin-right: 6px; vertical-align: 1px; }
   .pb button:active { opacity: 0.84; }
   .pb-grid {
     flex: 1;
@@ -1778,21 +1822,6 @@
     padding: 0 10px;
   }
   .steppers { display: flex; gap: 6px; }
-  .clears { position: relative; display: inline-flex; align-items: center; gap: 6px; }
-  /* CLEAR WORDS slides out of CLEAR on hover. A grid track from 0fr to 1fr animates to the words'
-     real width (max-width to a guess overshot: done in a third of the time, then a wait before it
-     closed), with the gap folded in so nothing jumps. */
-  /* CLEAR WORDS drops below CLEAR (over the desk, never across the bar), with a bridge so the pointer
-     can travel down to it. */
-  .clears-more { position: absolute; top: 100%; right: 0; z-index: 40; padding-top: 6px; opacity: 0; pointer-events: none; transform: translateY(-4px); transition: opacity 140ms ease, transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1); }
-  .clears-row { display: inline-flex; align-items: center; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); box-shadow: 0 10px 28px rgb(0 0 0 / 0.35); white-space: nowrap; }
-  .clears:hover .clears-more, .clears:focus-within .clears-more { opacity: 1; pointer-events: auto; transform: none; }
-  .undo-slot.idle { visibility: hidden; }
-  .desk-btn.danger.lit { background: #000; color: #fff; box-shadow: inset 0 0 0 2px var(--live, #e5484d); }
-  .clears-main { position: relative; }
-  .clears-main::after { content: ""; position: absolute; right: 3px; top: 50%; width: 4px; height: 4px; margin-top: -2px; border-radius: 50%; background: currentColor; opacity: 0.45; transition: opacity 160ms ease; }
-  .clears:hover .clears-main::after, .clears:focus-within .clears-main::after { opacity: 0; }
-  @media (prefers-reduced-motion: reduce) { .clears-more, .clears-row { transition: none; } }
   .live-steps { align-items: center; }
   .versions { display: grid; gap: 8px; max-height: 56vh; overflow: auto; }
   .version { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--field); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
@@ -1829,38 +1858,21 @@
   .sheet header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
   .sheet header button { border: 0; background: transparent; color: var(--accent-text); }
   .sheet p { margin: 0 0 8px; line-height: 1.45; color: var(--ink); }
-  /* The bar fits the desk's own width (a docked drawer narrows the desk, not the window). */
-  .pb { position: relative; container: desk / inline-size; }
-  .now-audio { display: inline-flex; align-items: center; height: 32px; border: 1px solid color-mix(in srgb, var(--accent) 50%, var(--line)); border-radius: 8px; background: color-mix(in srgb, var(--accent) 12%, var(--field)); overflow: hidden; }
-  .now-audio-name { display: inline-flex; align-items: center; gap: 6px; max-width: 160px; height: 100%; padding: 0 8px; border: 0; background: none; color: var(--ink); font: inherit; font-size: 12px; font-weight: 600; }
-  .now-audio-name span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 120px; }
-  @container desk (max-width: 1560px) { .chip-name { display: none; } }
-  /* Guided tours are also in the More menu; narrower desks keep the bar for live tools. */
-  .pb-tools :global(.tool-menu > button) { position: relative; }
-  .tool-dot { position: absolute; top: -4px; right: -4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: var(--on-accent, #fff); font-size: 11px; font-weight: 800; line-height: 16px; text-align: center; }
-  .menu-state { margin-left: auto; padding: 1px 7px; border-radius: 8px; font-size: 11px; font-weight: 700; background: var(--field); color: var(--muted); }
-  .menu-state.on { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent-text); }
-  .now-audio-btn { width: 28px; height: 100%; border: 0; border-left: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line)); background: none; color: var(--ink); display: grid; place-items: center; }
-  .now-audio-btn:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
-  /* Narrower desks: shorter labels so the tools on the right stay in reach. */
-  @container desk (max-width: 1320px) {
-    .pb-bar :global(.wide-only) { display: none; }
-    .now-audio-name { padding: 0 7px; }
-    .pb-bar { gap: 6px; }
-    .pb-left { gap: 6px; }
-    .clears .desk-btn { padding-inline: 8px; }
-    .pb-modes button { padding-inline: 9px; }
-    .pb-bar :global(.output-trigger) { max-width: 150px; }
+  /* Fit the desk's own width, including when a drawer is docked beside it. */
+  @container desk (max-width: 940px) {
+    .pb-bar { column-gap: 8px; }
+    .pb-actions { flex-basis: 100%; }
+    .pb-actions :global(.tool-menu:has(.output-trigger)) { position: static; }
+    .pb-actions :global(.tool-menu:has(.output-trigger) > .menu) { top: calc(100% + 5px); }
   }
-  @container desk (max-width: 1100px) {
-    .pb-bar { padding-inline: 6px; gap: 4px; }
-    .pb-tools { padding-left: 8px; margin-left: 2px; }
-    .pb-modes button { padding-inline: 6px; font-size: 13px; }
-    .pb-bar :global(.output-trigger) { max-width: 140px; }
-    .pb-tools { gap: 1px; --tool-size: 32px; }
-    .desk-btn.live, .desk-btn.danger { padding-inline: 10px; }
-    .now-audio-name { padding: 0 5px; }
-    .now-audio-btn { width: 24px; }
+  @container desk (max-width: 480px) {
+    .pb-bar { padding-inline: 6px; }
+    .pb-left { gap: 2px 3px; }
+    .pb-left :global(.desk-picker) { gap: 4px; padding-inline: 5px; }
+    .pb-modes { gap: 0; }
+    .pb-modes button { padding-inline: 5px; }
+    .pb-modes button.on::after { inset-inline: 5px; }
+    .pb-actions { column-gap: 4px; }
   }
   .transcript { display: flex; flex-direction: column; }
   .transcript .heard { margin: 0 0 10px; padding-left: 10px; border-left: 2px solid transparent; line-height: 1.5; color: var(--ink); opacity: calc(1 - var(--age, 0) * 0.09); }

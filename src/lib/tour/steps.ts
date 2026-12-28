@@ -26,14 +26,14 @@ const LIVE_STEPS: TourStep[] = [
     body: msg("Nothing reaches the congregation until you press LIVE (or the Space bar). Then Preview becomes Program."),
   },
   {
-    target: [".pb-actions"],
-    title: msg("BLACK and CLEAR"),
-    body: msg("BLACK turns the screen black at once. CLEAR takes the words off. Neither changes what is on Preview."),
+    target: [".program-actions"],
+    title: msg("Black and Program actions"),
+    body: msg("Black turns the audience screen black at once. Use the arrow beside it to clear Program, show the logo or undo."),
   },
   {
     target: [".output-trigger"],
     title: msg("The audience screen"),
-    body: msg("Open the audience window here and put it on the projector or TV. The button turns amber when Program is set but nobody can see it."),
+    body: msg("Open the audience window here and put it on the projector or TV. Check the display when the dot turns amber."),
   },
 ];
 
@@ -47,8 +47,8 @@ export const TOURS: Record<TourId, { name: string; steps: TourStep[] }> = {
       },
       {
         target: [".desk-switch"],
-        title: msg("Two desks"),
-        body: msg("The Presenter Desk is for scripture, songs and sermons. The Production Desk is for cameras, scenes and video."),
+        title: msg("Desk"),
+        body: msg("Choose a desk or open the design studio and audience tools from this menu."),
       },
       {
         target: [".pb-modes"],
