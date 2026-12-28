@@ -8969,6 +8969,23 @@ class Session {
     this.takeMs = transition && ms ? ms : null;
     return this.act("take", transition);
   };
+
+  /** An operator's take can claim a paired TV. Program updates such as slideshow steps keep their current output. */
+  goLive = async (action: "take" | "cut" = "take") => {
+    const revision = this.live.revision;
+    const update = action === "cut" ? this.cut() : this.take();
+    if (this.live.revision === revision || !this.desktop()) return update;
+    await Promise.all([update, this.takeSharedTv()]);
+  };
+
+  private async takeSharedTv() {
+    try {
+      const { sharedTv } = await import("./shared-tv.svelte");
+      if (sharedTv.pairing) await sharedTv.take(sharedTv.name.trim() || this.deviceName());
+    } catch (error) {
+      this.warn(errorText(error));
+    }
+  }
   /** A take's own transition length (a slideshow's), used for that take's frame only. */
   private takeMs: number | null = null;
   cut = () => this.act("cut");
@@ -9486,9 +9503,9 @@ class Session {
   run = (command: CommandId) => {
     switch (command) {
       case "take":
-        return this.take();
+        return this.goLive();
       case "cut":
-        return this.cut();
+        return this.goLive("cut");
       case "clear":
         return this.clear();
       case "clear-words":

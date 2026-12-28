@@ -31,16 +31,24 @@
   );
   const desk = $derived(audienceDeskLine(session.output, isDesktop()));
   const tvWatching = $derived(wifiDisplay?.on ? wifiDisplay.watching : 0);
+  const sharedState = $derived.by(() => {
+    if (!sharedTv?.pairing) return "";
+    if (sharedTv.requested) return t("Waiting for TV");
+    const serving = wifiDisplay?.on && wifiDisplay.url === sharedTv.live?.url;
+    if (serving && tvWatching) return t("On screen");
+    if (sharedTv.error) return t("Output unavailable");
+    return serving ? t("Waiting for TV") : "";
+  });
   const showing = $derived(session.output.online || tvWatching > 0);
   const outputState = $derived.by(() => {
-    if (sharedTv?.requested) return t("Waiting for TV");
+    if (sharedState) return sharedState;
     if (session.output.online) return t("On screen");
     if (tvWatching) return tn(tvWatching, "{n} watching", "{n} watching");
     if (wifiDisplay?.on) return t("Waiting for TV");
     return session.output.desired ? t("Output unavailable") : t("Output closed");
   });
   const destination = $derived.by(() => {
-    if (sharedTv?.requested) return t("Shared TV");
+    if (sharedState) return t("Shared TV");
     if (session.output.online) return session.output.displays.find((display) => display.audience)?.name;
     return wifiDisplay?.on ? t("TV over Wi-Fi") : "";
   });
@@ -93,7 +101,7 @@
         {#if tv.pending || tv.requested}
           <p class="menu-note" role="status">{tv.pending ? t("Waiting for the TV to load {name}", { name: tv.pending.name }) : t("Waiting for TV")}</p>
         {/if}
-        <button type="button" role="menuitem" disabled={tv.busy || !!tv.requested || !tv.name.trim()} onclick={() => void tv.take(tv.name)}>
+        <button type="button" role="menuitem" disabled={tv.busy || !!tv.requested} onclick={() => void tv.take()}>
           {t("Take shared TV live")}
         </button>
         {#if tv.error}<p class="menu-note" role="alert">{tv.error}</p>{/if}

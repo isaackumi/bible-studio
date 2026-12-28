@@ -55,7 +55,7 @@
 
   async function toLive(sectionId: string) {
     await session.previewSermonSection(sermon, sectionId);
-    await session.take();
+    await session.goLive();
   }
 
   function onKey(event: KeyboardEvent) {
@@ -130,7 +130,7 @@
       </div>
       <div class="moves">
         {#if previewWaiting}
-          <button type="button" class="desk-btn live-btn" onclick={() => void session.take()}><Icon name="play" size={14} /> {t("LIVE")}</button>
+          <button type="button" class="desk-btn live-btn" onclick={() => void session.goLive()}><Icon name="play" size={14} /> {t("LIVE")}</button>
         {/if}
         <button type="button" class="desk-btn primary big" disabled={!next} onclick={() => next && void toLive(next.id)}>{t("Next to LIVE")} <Icon name="chevron-right" size={16} /></button>
         <button type="button" class="desk-btn" disabled={!previous} onclick={() => previous && void toLive(previous.id)}><Icon name="chevron-left" size={14} /> {t("Back")}</button>

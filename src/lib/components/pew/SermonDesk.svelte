@@ -155,7 +155,7 @@
 
   async function showAndTake(doc: Sermon, sectionId: string) {
     await session.previewSermonSection(doc, sectionId);
-    await session.take();
+    await session.goLive();
   }
 
   function openHit(sermonId: string, sectionId: string) {

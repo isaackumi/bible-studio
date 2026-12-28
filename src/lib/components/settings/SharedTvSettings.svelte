@@ -28,6 +28,7 @@
       <div class="row-copy">
         <strong>{t("TV bookmark")}</strong>
         <span>{pairing.url}</span>
+        <span>{t("Press Go live on any paired computer to send its Preview to this TV.")}</span>
         <span>{t("Save this original address in the TV browser. The TV needs internet access to coordinate changes, and each presenting computer must be reachable from the TV over Wi-Fi.")}</span>
       </div>
     </div>
@@ -43,7 +44,7 @@
         <strong>{sharedTv.live ? t("Presenter · {name}", { name: sharedTv.live.name }) : t("Shared TV")}</strong>
         {#if sharedTv.pending}<span>{t("Waiting for the TV to load {name}", { name: sharedTv.pending.name })}</span>{/if}
       </div>
-      <button type="button" class="btn primary" disabled={sharedTv.busy || !!sharedTv.requested || !sharedTv.name.trim()} onclick={() => void sharedTv.take(sharedTv.name)}>{t("Take Live")}</button>
+      <button type="button" class="btn primary" disabled={sharedTv.busy || !!sharedTv.requested} onclick={() => void sharedTv.take()}>{t("Take Live")}</button>
       <button type="button" class="btn" disabled={sharedTv.busy} onclick={sharedTv.leave}>{t("Forget on this computer")}</button>
     </div>
   {:else}

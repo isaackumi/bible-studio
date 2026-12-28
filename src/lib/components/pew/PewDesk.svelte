@@ -966,7 +966,7 @@
         <button type="button" role="switch" aria-checked={session.liveOnClick} class="desk-btn ghost auto-live" class:off={!session.liveOnClick} data-tip={session.liveOnClick ? t("Auto LIVE is on: a click or an arrow goes straight to the audience. Click for Preview first.") : t("Auto LIVE is off: a click goes to Preview, and LIVE sends it. Click to send clicks straight to the audience.")} onclick={() => session.setLiveOnClick(!session.liveOnClick)}><span class="switch-knob" aria-hidden="true"></span>{t("Auto LIVE")}</button>
       {/if}
       <div class="pb-take">
-        <button type="button" class="desk-btn live" aria-label={t("Go live: send Preview to Program")} data-tip={`${t("Send Preview to Program")} (${keyOf("take")})`} onclick={() => session.take()}>{t("Go live")}</button>
+        <button type="button" class="desk-btn live" aria-label={t("Go live: send Preview to Program")} data-tip={`${t("Send Preview to Program")} (${keyOf("take")})`} onclick={() => session.goLive()}>{t("Go live")}</button>
         <div class="program-actions">
           <button type="button" class="desk-btn danger" class:lit={isBlack} aria-pressed={isBlack} data-tip={`${isBlack ? t("The screen is black now") : t("Black program")} (${keyOf("black")})`} onclick={() => session.black()}>{t("Black")}</button>
           <ToolMenu label={t("Program actions")} className="desk-btn ghost program-more">

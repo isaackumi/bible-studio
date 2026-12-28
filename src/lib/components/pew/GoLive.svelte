@@ -1,10 +1,16 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import { session } from "../../app/session.svelte";
+  import { isDesktop } from "../../platform/runtime";
   import Icon from "../Icon.svelte";
   import { t } from "../../i18n/core";
 
-  // LIVE, on the Preview picture itself: what you see here goes to the screen with one click.
-  // Hidden while Preview is empty; says so when Preview is already what the audience sees.
+  let sharedTv = $state<(typeof import("../../app/shared-tv.svelte"))["sharedTv"] | null>(null);
+  onMount(() => {
+    if (isDesktop()) void import("../../app/shared-tv.svelte").then((module) => { sharedTv = module.sharedTv; });
+  });
+
+  // A paired computer can take the TV even if its own Program already matches Preview.
   const empty = $derived(session.live.preview.model.layout === "empty");
   const same = $derived(
     !!session.live.preview.sourceId &&
@@ -15,10 +21,10 @@
 </script>
 
 {#if !empty}
-  {#if same}
+  {#if same && !sharedTv?.pairing}
     <span class="desk-btn go-live on" role="status"><Icon name="check" size={12} /> {t("On LIVE")}</span>
   {:else}
-    <button type="button" class="desk-btn live go-live" title={t("Send Preview to the screen (Space)")} onclick={() => void session.take()}>
+    <button type="button" class="desk-btn live go-live" title={t("Send Preview to the screen (Space)")} onclick={() => void session.goLive()}>
       <i aria-hidden="true"></i>{t("GO LIVE")}<kbd>{t("Space")}</kbd>
     </button>
   {/if}
