@@ -3,7 +3,8 @@ import type { PresentationLayout } from "../domain/types";
 // Autopilot: the room sings and the screen follows by itself, so the media team can keep their
 // eyes on the service. These are its rules, kept apart from the app so they can be tested.
 //
-// - Within the song on the screen, the part being sung goes live once it has been heard twice.
+// - Within the song on the screen, the part being sung goes live after two hearings or a
+//   finished phrase that the Songs desk has already confirmed.
 // - A song of this service starts on its own from an empty screen, the logo or another song (the
 //   room moving on to the next song), after being heard three times over at least a second and a
 //   half (partial words arrive several a second). Never from Black (someone chose dark) and never
@@ -25,7 +26,7 @@ export type ProgramNow = { source: string | null; layout: PresentationLayout; he
 export type HeardVerse = { key: string; cited: boolean; final: boolean };
 
 /** A part of a song that was just heard. `key` is the source it shows as ("song:id:part#2"). */
-export type SungTarget = { key: string; songId: string; inService: boolean };
+export type SungTarget = { key: string; songId: string; inService: boolean; confirmed?: boolean };
 
 export type Pilot = {
   /** The screen's source the last time Autopilot looked. */
@@ -96,9 +97,10 @@ export function callSong(pilot: Pilot, target: SungTarget, program: ProgramNow, 
   const wait = { action: "wait" as const, pilot: counted };
   if (target.key === program.source || target.key === pilot.refused || holding(pilot, now)) return wait;
   if (now - pilot.lastMoveAt < GAP_MS) return wait;
-  const sameSong = !program.held && songOf(program.source) === target.songId;
-  if (sameSong) return streak >= STEADY_SAME ? { action: "live", pilot: counted } : wait;
-  const startable = !program.held && (program.layout === "empty" || program.layout === "logo" || songOf(program.source) !== null);
+  const showingSong = program.layout === "lyrics" ? songOf(program.source) : null;
+  const sameSong = !program.held && showingSong === target.songId;
+  if (sameSong) return target.confirmed || streak >= STEADY_SAME ? { action: "live", pilot: counted } : wait;
+  const startable = !program.held && (program.layout === "empty" || program.layout === "logo" || showingSong !== null);
   if (startable && target.inService) return streak >= STEADY_NEW && now - counted.since >= STEADY_NEW_MS ? { action: "live", pilot: counted } : wait;
   // Something else is showing (or the song is not in this service): it waits on Next, once.
   if (streak >= STEADY_SAME && target.key !== nextSource) return { action: "next", pilot: counted };

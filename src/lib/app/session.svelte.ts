@@ -446,7 +446,7 @@ class Session {
   cameras = $state<CameraDevice[]>([]);
   voice = $state<VoiceState>({ ...IDLE_VOICE });
   private stopVoiceEngine: (() => void) | null = null;
-  private voiceListeners = new Set<(text: string, final: boolean, alternatives: string[]) => void>();
+  private voiceListeners = new Set<(text: string, final: boolean, alternatives: string[], latest: string) => void>();
   private voiceDesk: ((request: VoiceDeskRequest) => Promise<boolean> | boolean) | null = null;
   private lastVoiceCommand = { phrase: "", at: 0 };
 
@@ -3102,7 +3102,7 @@ class Session {
   };
 
   /** Verse detection (Presenter Desk) subscribes here; commands are handled first. */
-  onVoiceHeard = (listener: (text: string, final: boolean, alternatives: string[]) => void) => {
+  onVoiceHeard = (listener: (text: string, final: boolean, alternatives: string[], latest: string) => void) => {
     this.voiceListeners.add(listener);
     return () => this.voiceListeners.delete(listener);
   };
@@ -3326,7 +3326,7 @@ class Session {
     this.hearCaption(latest, final);
     if (final) this.liveNotes.hear(latest);
     this.followSermon(text);
-    for (const listener of this.voiceListeners) listener(text, final, alternatives);
+    for (const listener of this.voiceListeners) listener(text, final, alternatives, latest);
   };
 
   // Follow the sermon: name the slide being preached (decks in this service and the one showing),
@@ -4893,12 +4893,12 @@ class Session {
   };
 
   addSongToService = (song: Song, sectionId?: string) => {
-    const first = song.sections[0];
+    const first = songOrder(song)[0];
     if (!first) {
       this.warn(t("{title} has no sections yet.", { title: song.title || t("That song") }));
       return;
     }
-    void this.addToService({ kind: "lyric", title: song.title || t("Untitled song"), lyric: { songId: song.id, sectionId: first.id } }, false, sectionId);
+    void this.addToService({ kind: "lyric", title: song.title || t("Untitled song"), lyric: { songId: song.id, sectionId: first } }, false, sectionId);
   };
 
   addMediaToService = (asset: MediaAsset, sectionId?: string) => {

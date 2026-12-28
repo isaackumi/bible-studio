@@ -1,13 +1,17 @@
 <script lang="ts">
+  import { tick, untrack } from "svelte";
   import { saveFile, savedName } from "../../platform/save-file";
   import InlineWords from "../InlineWords.svelte";
   import { session } from "../../app/session.svelte";
   import { songFileName, songToOpenLyrics } from "../../domain/openlyrics";
+  import { wrapWords } from "../../domain/captions";
+  import { findItem } from "../../domain/service";
   import { createZip, readZip } from "../../domain/zip";
-  import { cleanFolder, filterSongs, moveSongSection, parseSongFile, removeSongSection, sectionShort, sectionTone, songCredit, songFolders } from "../../domain/song";
+  import { arrangePastedLyrics, cleanFolder, filterSongs, moveSongSection, removeSongSection, sectionShort, sectionTone, songCredit, songFolders } from "../../domain/song";
   import { chorusAfterVerses, hasOwnOrder, songOrder, songSlots } from "../../domain/song-order";
   import type { Song, SongSection, SongSectionKind } from "../../domain/types";
   import { buildSongIndex, chooseSung, screenForSung, type SungMatch } from "../../voice/song-detect";
+  import { callSong, claimed, newPilot, songOf, watchProgram } from "../../voice/autopilot";
   import { SONG_LINE_CHOICES } from "../../domain/song-screens";
   import { partForKey, SONG_PART_LETTERS } from "../../domain/song-keys";
   import { firstChord, prefersFlats, transposeChord } from "../../domain/chords";
@@ -27,16 +31,16 @@
   import AddToService from "./AddToService.svelte";
   import ToolMenu from "../ToolMenu.svelte";
   import AiSongDialog from "./AiSongDialog.svelte";
+  import LyricLookup from "./LyricLookup.svelte";
   import { t, tn } from "../../i18n/core";
 
-  // Songs window: library in folders, the song's sections one click from Preview, and detection
-  // that follows the room while it sings. Nothing here changes Program; LIVE does.
+  // Song library, arrangement editor and microphone-assisted lyrics for the service.
 
   /** `order`: section ids as sung (repeats allowed); empty means the sections as written. */
   type Draft = { id: string; title: string; author: string; folder: string; ccli: string; copyright: string; sections: SongSection[]; order: string[]; secondLanguage: string; trackId: string; isNew: boolean };
 
   /** The song search window. */
-  let finding = $state(false);
+  let finderQuery = $state<string | null>(null);
   /** null: All songs. "": Unfiled. Otherwise a folder name. */
   let folder = $state<string | null>(null);
   let selectedId = $state<string | null>(null);
@@ -44,6 +48,7 @@
   /** The song as it was when editing began, to tell whether there is anything to lose. */
   let draftStart = "";
   let pasteText = $state("");
+  let pasteInput = $state<HTMLTextAreaElement | undefined>();
   let note = $state("");
   let newFolder = $state<string | null>(null);
   let renaming = $state<string | null>(null);
@@ -56,18 +61,30 @@
   /** Look up a song with AI. Settings › AI assistant can ask for it too. */
   let aiSongOpen = $state(false);
   let aiSongQuery = $state("");
+  function openAiSong(query = "") {
+    finderQuery = null;
+    lyricQuery = null;
+    aiSongQuery = query;
+    aiSongOpen = true;
+  }
+
   $effect(() => {
     const asked = session.aiSongLookup;
     if (asked === null) return;
     session.aiSongLookup = null;
-    aiSongQuery = asked;
-    aiSongOpen = true;
+    openAiSong(asked);
   });
 
   // Detection
   let follow = $state(false);
   let heard = $state("");
-  let detected = $state<SungMatch | null>(null);
+  let detected = $state<(SungMatch & { screen: number }) | null>(null);
+  let followPilot = newPilot();
+  let followTaking = false;
+  let lyricQuery = $state<string | null>(null);
+  let lyricLookupButton = $state<HTMLButtonElement | undefined>();
+  let capturing = $state(false);
+  let captured = $state<string[]>([]);
 
   const folders = $derived(songFolders(session.songs, session.workspace.songFolders));
   const packs = $derived(session.songPacks.filter((pack) => !session.workspace.installedPacks.includes(pack.id)));
@@ -184,7 +201,7 @@
 
   // While Songs is open, the desk's Find key ("/") opens the song search.
   $effect(() => {
-    const open = () => (finding = true);
+    const open = () => (finderQuery = "");
     session.localSearch = open;
     return () => {
       if (session.localSearch === open) session.localSearch = null;
@@ -221,16 +238,21 @@
   const serviceIndex = $derived(buildSongIndex(session.songs.filter((song) => inService.has(song.id))));
   const listening = $derived(session.voice.status === "listening" || session.voice.status === "starting");
   const programSource = $derived(session.live.program.sourceId ?? "");
-  const programLive = $derived(!session.programHeld && session.live.program.model.layout !== "empty" && session.live.program.model.layout !== "black");
+  const songProgram = $derived.by(() => {
+    if (session.programHeld || session.live.program.model.layout !== "lyrics") return null;
+    if (songOf(programSource)) return programSource;
+    const lyric = session.service && findItem(session.service, programSource)?.item.lyric;
+    return lyric ? `song:${lyric.songId}:${lyric.sectionId}` : null;
+  });
   /** The song LIVE now and the one on Preview, once for the list. */
-  const liveSongId = $derived(programLive && programSource.startsWith("song:") ? programSource.slice(5).split(":")[0] : null);
+  const liveSongId = $derived(songOf(songProgram));
   const previewSongId = $derived(onPreview?.songId ?? null);
   /** A part is on the screen: whole, or (line by line) any of its screens ("song:id:part#2"). */
   const partLive = (songId: string, sectionId: string) => {
     const base = `song:${songId}:${sectionId}`;
-    return programLive && (programSource === base || programSource.startsWith(`${base}#`));
+    return songProgram === base || (songProgram?.startsWith(`${base}#`) ?? false);
   };
-  const screenLive = (songId: string, sectionId: string, screen: number) => programLive && programSource === `song:${songId}:${sectionId}#${screen}`;
+  const screenLive = (songId: string, sectionId: string, screen: number) => songProgram === `song:${songId}:${sectionId}#${screen}`;
   const screenOnPreview = (songId: string, sectionId: string, screen: number) =>
     onPreview?.songId === songId && onPreview.sectionId === sectionId && (onPreview.screen ?? 0) === screen;
   /** Live mode: a part goes straight to the screen when chosen (click, chips, arrows, follow singing). */
@@ -245,6 +267,7 @@
   }
   function setClickLive(on: boolean) {
     clickLive = on;
+    followPilot = newPilot();
     try {
       localStorage.setItem(CLICK_KEY, on ? "1" : "0");
     } catch {
@@ -266,6 +289,11 @@
     session.previewSongSection(song, sectionId, slot, screen);
     quietKey = previewKey(session.songFocus);
   }
+
+  function startPreview(song: Song) {
+    const first = songOrder(song)[0];
+    if (first) previewOnly(song, first, 0);
+  }
   $effect(() => {
     const now = previewKey(onPreview);
     const was = lastPreview;
@@ -275,10 +303,10 @@
     quietKey = null;
     // Never while editing: the editor's Preview button is for checking, not for the room.
     if (quiet || draft || !now || was === undefined) return;
-    if (programSource === `song:${now}`) return;
+    if (songProgram && songProgram === session.live.preview.sourceId) return;
     // The song on the screen follows the operator: once it is live, choosing another of its
     // parts changes the screen in either mode. A different song waits on Preview (Preview mode).
-    const sameSongLive = programLive && programSource.startsWith(`song:${onPreview?.songId}:`);
+    const sameSongLive = liveSongId !== null && liveSongId === onPreview?.songId;
     if (!clickLive && !sameSongLive) return;
     void session.take();
   });
@@ -297,33 +325,98 @@
   // Follow the song on Preview (picked here, from the queue or by voice).
   $effect(() => {
     const focus = session.songFocus;
-    if (focus && !draft) selectedId = focus.songId;
+    if (focus && !untrack(() => draft)) selectedId = focus.songId;
+  });
+
+  function setFollow(on: boolean) {
+    follow = on;
+    followPilot = newPilot();
+    if (on && !listening) void session.toggleVoice();
+  }
+
+  function clearFollowCandidate() {
+    if (followPilot.candidate !== null) followPilot = { ...followPilot, candidate: null, streak: 0 };
+  }
+
+  $effect(() => {
+    if (listening) return;
+    capturing = false;
+    followPilot = newPilot();
+    heard = "";
+    detected = null;
   });
 
   $effect(() => {
-    return session.onVoiceHeard((text, _final, alternatives) => {
+    return session.onVoiceHeard((text, final, alternatives, latest) => {
       if (!text) return;
-      heard = text;
-      const phrases = alternatives.length ? alternatives : [text];
-      const current = session.songFocus?.songId ?? null;
-      const own = serviceIndex.entries.length ? chooseSung(phrases, serviceIndex, current) : null;
-      const match = preferService(own, chooseSung(phrases, index, current));
-      if (!match) return;
-      detected = match;
-      if (!follow) return;
+      heard = latest.trim() || text;
+      if (capturing && final && latest.trim()) captured.push(latest.trim());
       const focus = session.songFocus;
-      const song = session.songs.find((entry) => entry.id === match.songId);
-      const section = song?.sections.find((entry) => entry.id === match.sectionId);
-      if (!song || !section) return;
-      // Line by line, follow the screen holding the words just sung.
-      const sameScreenOf = focus?.songId === match.songId && focus.sectionId === match.sectionId ? (focus.screen ?? 0) : 0;
-      const screen = screenForSung(text, section.lines, session.songScreens(section), sameScreenOf);
+      const current = liveSongId ?? focus?.songId ?? null;
+      const matchInLibrary = (phrases: string[]) => preferService(
+        serviceIndex.entries.length ? chooseSung(phrases, serviceIndex, current) : null,
+        chooseSung(phrases, index, current),
+      );
+      // Let the latest words move on from a long preceding verse. Context still helps when the
+      // recognizer splits a line up, or when only another recognizer alternative fits the lyrics.
+      const match = matchInLibrary([latest]) ?? matchInLibrary([text, ...alternatives.filter((phrase) => phrase !== text)]);
+      const song = match && session.songs.find((entry) => entry.id === match.songId);
+      const section = song && song.sections.find((entry) => entry.id === match?.sectionId);
+      if (!match || !song || !section) {
+        detected = null;
+        clearFollowCandidate();
+        return;
+      }
+      const screens = session.songScreens(section);
+      const base = `song:${song.id}:${section.id}`;
+      const currentScreen = clickLive && songProgram?.startsWith(`${base}#`)
+        ? Number(songProgram.slice(base.length + 1))
+        : focus?.songId === song.id && focus.sectionId === section.id ? (focus.screen ?? 0) : 0;
+      const screen = screenForSung(match.phrase, section.lines, screens, currentScreen);
+      detected = { ...match, screen };
+      if (!follow || draft || finderQuery !== null || lyricQuery !== null || aiSongOpen || session.settingsOpen || session.autopilot.on || !session.entitled("song-detection")) {
+        clearFollowCandidate();
+        return;
+      }
+      if (clickLive && liveSongId) {
+        if (liveSongId === song.id) {
+          const key = screens.length > 1 ? `${base}#${screen}` : base;
+          followLive(song, section.id, screen, key, final && match.phrase === latest && match.hits >= 4);
+        } else clearFollowCandidate();
+        return;
+      }
       if (focus?.songId === match.songId && focus.sectionId === match.sectionId && (focus.screen ?? 0) === screen) return;
-      // Following the singing fills Preview only ("LIVE still sends Program"), even when the song is live.
       previewOnly(song, match.sectionId, undefined, screen);
       session.voice.message = t("{title} on Preview. LIVE still sends Program.", { title: match.label });
     });
   });
+
+  function followLive(song: Song, sectionId: string, screen: number, key: string, confirmed: boolean) {
+    if (followTaking) return;
+    // Leave another item the operator staged on Preview alone.
+    const preview = session.live.preview;
+    if (preview.model.layout !== "empty" && (preview.model.layout !== "lyrics" || session.songFocus?.songId !== song.id)) {
+      clearFollowCandidate();
+      return;
+    }
+    const now = Date.now();
+    const program = { source: songProgram, layout: session.live.program.model.layout, held: session.programHeld };
+    // Starting a different song by hand arms that song immediately. A manual move within it
+    // still makes automatic following stand back, just as it does in Autopilot.
+    if (songOf(followPilot.seen) !== song.id) followPilot = { ...newPilot(), seen: songProgram };
+    followPilot = watchProgram(followPilot, program, now);
+    const call = callSong(followPilot, { key, songId: song.id, inService: false, confirmed }, program, preview.sourceId, now);
+    followPilot = call.pilot;
+    if (call.action !== "live") return;
+    previewOnly(song, sectionId, undefined, screen);
+    if (session.live.preview.sourceId !== key) return;
+    followTaking = true;
+    const sending = session.take();
+    if (session.live.program.sourceId === key) followPilot = claimed(followPilot, key, now);
+    void sending
+      .catch(() => session.warn(t("Could not send the matched lyrics live.")))
+      .finally(() => (followTaking = false));
+  }
 
   function arm(key: string): boolean {
     clearTimeout(armTimer);
@@ -355,8 +448,9 @@
   function showDetected() {
     const match = detected;
     const song = match ? session.songs.find((entry) => entry.id === match.songId) : null;
-    if (!match || !song) return;
-    previewOnly(song, match.sectionId);
+    if (!match || !song || !leaveDraft()) return;
+    previewOnly(song, match.sectionId, undefined, match.screen);
+    if (clickLive && session.songFocus?.songId === song.id && session.songFocus.sectionId === match.sectionId) void session.take();
   }
 
   // Folders
@@ -539,7 +633,8 @@
 
   // Editing
 
-  function newSong() {
+  function newSong(): boolean {
+    if (!leaveDraft()) return false;
     draft = {
       id: crypto.randomUUID(),
       title: "",
@@ -555,6 +650,27 @@
     };
     draftStart = JSON.stringify(asSong(draft));
     pasteText = "";
+    return true;
+  }
+
+  async function pasteNewLyrics() {
+    lyricQuery = null;
+    if (!newSong()) return;
+    await tick();
+    pasteInput?.focus();
+  }
+
+  function reviewCapture() {
+    if (!captured.length || !newSong() || !draft) return;
+    capturing = false;
+    const lines = captured.flatMap((phrase) => wrapWords(phrase, 54));
+    const sections: SongSection[] = [];
+    for (let at = 0; at < lines.length; at += 4) {
+      sections.push({ id: crypto.randomUUID(), kind: "verse", label: t("Part {n}", { n: sections.length + 1 }), lines: lines.slice(at, at + 4) });
+    }
+    draft.sections = sections;
+    captured = [];
+    note = t("Check the captured words and section labels, then add a title and save.");
   }
 
   /** A hymn the AI wrote out: a new song in the editor, saved only when the operator says so. */
@@ -587,7 +703,7 @@
   /** Leave the editor. With unsaved changes, the first try only warns; the second discards them. */
   function leaveDraft(): boolean {
     if (!draft) return true;
-    if (JSON.stringify(asSong(draft)) !== draftStart && !arm("discard-draft")) {
+    if ((pasteText.trim() || JSON.stringify(asSong(draft)) !== draftStart) && !arm("discard-draft")) {
       note = t("This song has unsaved changes. Click again to discard them, or press Save.");
       return false;
     }
@@ -612,7 +728,7 @@
 
   function applyPaste() {
     if (!draft) return;
-    const parsed = parseSongFile("pasted.txt", pasteText);
+    const parsed = arrangePastedLyrics(pasteText, { title: draft.title });
     if (parsed.sections.length === 0) {
       note = t("No lyrics found. Paste lines of a song, with a blank line between sections.");
       return;
@@ -623,8 +739,9 @@
     if (!draft.author.trim() && parsed.author) draft.author = parsed.author;
     if (!draft.ccli.trim() && parsed.ccli) draft.ccli = parsed.ccli;
     if (!draft.copyright.trim() && parsed.copyright) draft.copyright = parsed.copyright;
+    if (!draft.secondLanguage.trim() && parsed.secondLanguage) draft.secondLanguage = parsed.secondLanguage;
     pasteText = "";
-    note = `${parsed.sections.length} section${parsed.sections.length === 1 ? "" : "s"} ready. Check the labels, then Save.`;
+    note = t("Check the sections and running order before you save.");
   }
 
   // The order the song is sung in. Editing starts from the order shown (the sections as written
@@ -706,8 +823,20 @@
 {#if aiSongOpen}
   <AiSongDialog query={aiSongQuery} folder={targetFolder} onclose={() => { aiSongOpen = false; aiSongQuery = ""; }} onwords={editWritten} onopen={(song) => { if (leaveDraft()) selectedId = song.id; }} onimport={() => fileInput?.click()} />
 {/if}
+{#if lyricQuery !== null}
+  <LyricLookup
+    initial={lyricQuery}
+    returnTo={() => lyricLookupButton}
+    onclose={() => (lyricQuery = null)}
+    onpaste={pasteNewLyrics}
+    onimport={() => { lyricQuery = null; fileInput?.click(); }}
+    onai={session.aiOn("songLookup") ? openAiSong : undefined}
+  />
+{/if}
 
 <section class="song-desk">
+  <input bind:this={fileInput} type="file" multiple accept=".txt,.cho,.chordpro,.chopro,.crd,.pro,.pro6,.pro5,.probundle,.md,.usr,.xml,.zip,text/plain" hidden onchange={onFiles} />
+  <input bind:this={dirInput} type="file" multiple hidden webkitdirectory onchange={onDirectory} />
   <!-- Library -->
   <LibrarySidebar title={t("Songs")} icon="note" count={session.songs.length} storageKey="songs">
     {#snippet actions()}
@@ -715,7 +844,7 @@
         {#snippet trigger()}<Icon name="download" size={14} /> {t("Import")}{/snippet}
         {#snippet children(close)}
           {#if session.aiOn("songLookup")}
-            <button type="button" role="menuitem" onclick={() => { aiSongOpen = true; close(); }}><Icon name="sparkles" size={16} /> {t("Look up a song with AI…")}</button>
+            <button type="button" role="menuitem" onclick={() => { openAiSong(); close(); }}><Icon name="sparkles" size={16} /> {t("Look up a song with AI…")}</button>
             <p class="menu-note">{t("Songs you don't have yet: words for old hymns, SongSelect for the rest.")}</p>
             <div class="menu-sep"></div>
           {/if}
@@ -734,8 +863,11 @@
       </ToolMenu>
       <button type="button" class="desk-btn primary-soft" onclick={newSong}><Icon name="plus" size={14} /> {t("New song")}</button>
     {/snippet}
-    <button type="button" class="find-song" onclick={() => (finding = true)}>
+    <button type="button" class="find-song" onclick={() => (finderQuery = "")}>
       <Icon name="search" size={15} /><span>{t("Find a song")}</span><kbd>/</kbd>
+    </button>
+    <button type="button" class="find-song online" bind:this={lyricLookupButton} onclick={() => (lyricQuery = "")}>
+      <Icon name="globe" size={15} /><span>{t("Find lyrics online")}</span>
     </button>
 
     <button type="button" class="fold-head" aria-expanded={foldersOpen} onclick={toggleFolders}>
@@ -832,8 +964,6 @@
       <button type="button" class="export-list" disabled={visible.length === 0} data-tip={tn(visible.length, "Save this song as an OpenLyrics file (.zip), for backup or another computer", "Save these {n} songs as one OpenLyrics file (.zip), for backup or another computer")} onclick={exportList}>
         <Icon name="files" size={13} /> {t("Save these")}
       </button>
-      <input bind:this={fileInput} type="file" multiple accept=".txt,.cho,.chordpro,.chopro,.crd,.pro,.pro6,.pro5,.probundle,.md,.usr,.xml,.zip,text/plain" hidden onchange={onFiles} />
-      <input bind:this={dirInput} type="file" multiple hidden webkitdirectory onchange={onDirectory} />
     </div>
 
     {#if visible.length > 8}
@@ -909,7 +1039,7 @@
         <div class="editor-head">
           <h2>{draft.isNew ? t("New song") : t("Edit song")}</h2>
           <div class="row-actions">
-            <button type="button" class="desk-btn" onclick={() => draft && session.previewSongSection(asSong(draft), draft.sections[0]?.id ?? null)}>{t("Preview")}</button>
+            <button type="button" class="desk-btn" onclick={() => draft && startPreview(asSong(draft))}>{t("Preview")}</button>
             <button type="button" class="desk-btn ghost" onclick={() => leaveDraft()}>{armed === "discard-draft" ? t("Discard changes") : t("Cancel")}</button>
             <button type="submit" class="desk-btn primary">{t("Save")}</button>
           </div>
@@ -932,12 +1062,13 @@
         <details class="paste" open={draft.isNew}>
           <summary>{t("Paste the whole song")}</summary>
           <textarea
+            bind:this={pasteInput}
             aria-label={t("Paste lyrics")}
             rows="6"
             placeholder={t("Blank lines split sections. “Verse 1”, “[Chorus]”, “Bridge:” name them. ChordPro and SongSelect lyrics (with their CCLI footer) work too.")}
             bind:value={pasteText}
           ></textarea>
-          <button type="button" class="desk-btn" disabled={!pasteText.trim()} onclick={applyPaste}>{t("Split into sections")}</button>
+          <button type="button" class="desk-btn" disabled={!pasteText.trim()} onclick={applyPaste}>{t("Arrange lyrics")}</button>
         </details>
         <div class="order-edit" aria-label={t("Order the song is sung in")}>
           <div class="order-head">
@@ -1059,7 +1190,7 @@
           </p>
         </div>
         <div class="row-actions">
-          <button type="button" class="desk-btn primary-soft" data-tip={t("Put the first part on Preview")} onclick={() => { if (!selected.sections[0]) return; previewOnly(selected, selected.sections[0].id); }}><Icon name="play" size={14} /> {t("Start")}</button>
+          <button type="button" class="desk-btn primary-soft" data-tip={t("Put the first part on Preview")} onclick={() => startPreview(selected)}><Icon name="play" size={14} /> {t("Start")}</button>
           <AddToService item={selected.title} onadd={(sectionId) => session.addSongToService(selected, sectionId)} />
           <button type="button" class="desk-btn" onclick={() => edit(selected)}><Icon name="pencil" size={14} /> {t("Edit")}</button>
           <ToolMenu label={t("More for this song")} tip={t("Folder, save as a file, delete")}>
@@ -1135,9 +1266,9 @@
         <button type="button" role="radio" aria-checked={clickLive} class:on={clickLive} class:live-on={clickLive} data-tip={t("Click shows a part on the screen at once; arrows too")} onclick={() => setClickLive(true)}>{t("Live")}</button>
       </div>
       </div>
-      <p class="hint" class:on-screen={!clickLive && programLive && programSource.startsWith(`song:${selected.id}:`)}>
+      <p class="hint" class:on-screen={!clickLive && liveSongId === selected.id}>
         {#if clickLive}<b>{t("Live:")}</b> {t("a part you click, or reach with the arrow keys, shows on the screen at once.")}
-        {:else if programLive && programSource.startsWith(`song:${selected.id}:`)}<span class="dot"></span><b>{t("On the screen.")}</b> {t("Click a part, or use the arrow keys, to change it. Option-click to preview only.")}
+        {:else if liveSongId === selected.id}<span class="dot"></span><b>{t("On the screen.")}</b> {t("Click a part, or use the arrow keys, to change it. Option-click to preview only.")}
         {:else}{t("Click a part for Preview, double-click to show it. Once it is on the screen, the next click changes the screen.")}{/if}
         <span class="keys-hint">{t("Keys: 1–9 a part · Shift+V verse · Shift+C chorus · Shift+B bridge")}</span>
       </p>
@@ -1202,8 +1333,15 @@
   </div>
 
   <!-- Monitors and detection -->
-  {#if finding}
-    <SongFinder {clickLive} onclose={() => (finding = false)} onopen={(id) => { if (leaveDraft()) selectedId = id; }} />
+  {#if finderQuery !== null}
+    <SongFinder
+      initial={finderQuery}
+      {clickLive}
+      onclose={() => (finderQuery = null)}
+      onopen={(id) => { if (leaveDraft()) selectedId = id; }}
+      onlookup={(query) => { finderQuery = null; lyricQuery = query; }}
+      onai={session.aiOn("songLookup") ? openAiSong : undefined}
+    />
   {/if}
 
   <aside class="stage">
@@ -1215,7 +1353,7 @@
         <span class="lc-state" class:on={listening}>{session.voice.status === "starting" ? t("Starting…") : listening ? t("Listening") : t("Off")}</span>
       </header>
       {#if !listening}
-        <p class="lc-lede">{t("Church Studio listens to the singing and finds the song and part in your library. Nothing reaches the screen unless you choose.")}</p>
+        <p class="lc-lede">{t("Match the singing to saved lyrics or capture the words for a new song.")}</p>
         <button type="button" class="desk-btn primary-soft lc-start" onclick={() => void session.toggleVoice()}><Icon name="mic" size={15} /> {t("Start listening")}</button>
       {:else}
         <div class="lc-level" aria-hidden="true">
@@ -1226,25 +1364,40 @@
           {@const song = session.songs.find((entry) => entry.id === detected?.songId)}
           {@const part = song?.sections.find((section) => section.id === detected?.sectionId)}
           {#if song && part}
+            {@const count = session.songScreens(part).length}
             <div class="lc-match" style:--tone="var(--sec-{sectionTone(part)})">
               <small>{t("Sounds like")}</small>
               <strong>{song.title}</strong>
-              <span class="lc-part"><b>{sectionShort(part)}</b>{part.label}</span>
+              <span class="lc-part">
+                <b>{sectionShort(part)}</b>
+                {count > 1 ? `${part.label} · ${t("lines {n} of {total}", { n: detected.screen + 1, total: count })}` : part.label}
+              </span>
               <div class="lc-actions">
-                <button type="button" class="desk-btn" onclick={() => { selectedId = song.id; }}>{t("Open")}</button>
+                <button type="button" class="desk-btn" onclick={() => pick(song)}>{t("Open")}</button>
                 <button type="button" class="desk-btn {clickLive ? 'live' : 'primary-soft'}" onclick={showDetected}>{clickLive ? t("Show it") : t("Preview")}</button>
               </div>
             </div>
           {/if}
         {/if}
-        <button type="button" class="desk-btn ghost lc-stop" onclick={() => void session.toggleVoice()}><Icon name="mic-off" size={14} /> {t("Stop listening")}</button>
+        <div class="lc-actions lc-tools">
+          <button type="button" class="desk-btn ghost" onclick={() => void session.toggleVoice()}><Icon name="mic-off" size={14} /> {t("Stop listening")}</button>
+          <button type="button" class="desk-btn" disabled={session.voice.status === "starting"} onclick={() => (capturing = !capturing)}>{capturing ? t("Pause capture") : t("Capture lyrics")}</button>
+          {#if heard}<button type="button" class="desk-btn" onclick={() => (finderQuery = heard)}><Icon name="search" size={14} /> {t("Look up heard words")}</button>{/if}
+        </div>
       {/if}
+      {#if capturing || captured.length}
+        <div class="lc-capture">
+          <small>{capturing ? t("Capturing lyrics…") : t("Capture paused")}</small>
+          <button type="button" class="desk-btn" disabled={!captured.length} onclick={reviewCapture}>{t("Review captured lyrics")}</button>
+        </div>
+      {/if}
+      <button type="button" class="desk-btn lc-type" onclick={() => (finderQuery = "")}><Icon name="search" size={14} /> {t("Type a lyric line")}</button>
       <label class="lc-follow">
         <span>
           {t("Follow the singing")}
-          <small>{follow && clickLive ? t("Each part heard goes straight to the screen (Live mode).") : t("Each part heard goes to Preview by itself.")}</small>
+          <small>{clickLive ? t("In Live mode, following advances the song already on screen.") : t("Matched lyrics move to Preview as they’re sung.")}</small>
         </span>
-        <input type="checkbox" class="switch" role="switch" checked={follow} onchange={(event) => { if (event.currentTarget.checked && !session.requireFeature("song-detection")) { event.currentTarget.checked = false; return; } follow = event.currentTarget.checked; }} />
+        <input type="checkbox" class="switch" role="switch" checked={follow} onchange={(event) => { if (event.currentTarget.checked && !session.requireFeature("song-detection")) { event.currentTarget.checked = false; return; } setFollow(event.currentTarget.checked); }} />
       </label>
       {#if session.voice.status !== "idle" && session.voice.error}<VoiceStatus compact />{/if}
     </section>
@@ -1555,11 +1708,13 @@
   .lc-heard { margin: 0; min-height: 2.8em; font-size: 13px; line-height: 1.4; color: var(--muted); font-style: italic; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }
   .lc-match { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--line); border-left: 4px solid var(--tone); border-radius: 10px; background: var(--panel); }
   .lc-match small { font-size: 11px; font-weight: 650; color: var(--presence, #3fb950); }
-  .lc-match strong { font-size: 14px; }
+  .lc-match strong { font-size: 14px; overflow-wrap: anywhere; }
   .lc-part { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
   .lc-part b { padding: 1px 6px; border-radius: 5px; background: color-mix(in srgb, var(--tone) 26%, var(--field)); color: var(--ink); font-size: 11px; }
-  .lc-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 4px; }
-  .lc-stop { align-self: flex-start; }
+  .lc-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: 4px; }
+  .lc-tools { justify-content: flex-start; margin-top: 0; }
+  .lc-type { align-self: flex-start; }
+  .lc-capture { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--muted); }
   .lc-follow { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--field) 55%, transparent); font-size: 13px; font-weight: 650; cursor: pointer; }
   .lc-follow:has(input:checked) { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
   .lc-follow small { display: block; margin-top: 3px; font-size: 11px; font-weight: 500; line-height: 1.35; color: var(--muted); }
@@ -1567,6 +1722,8 @@
   /* Find a song */
   .find-song { display: flex; align-items: center; gap: 8px; height: 36px; margin: 0 14px 10px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--radius-control, 8px); background: var(--field); color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; flex: none; }
   .find-song:hover { color: var(--ink); border-color: color-mix(in srgb, var(--ink) 28%, var(--line)); }
+  .find-song.online { border-color: transparent; background: transparent; height: 30px; margin-top: -6px; }
+  .find-song.online:hover { background: var(--field); }
   .find-song span { flex: 1; text-align: left; }
   .find-song kbd { padding: 0 6px; border: 1px solid var(--line); border-radius: 4px; font: inherit; font-size: 11px; }
   .sub-group { margin: 6px 0 0; padding-bottom: 4px; }

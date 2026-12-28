@@ -1,4 +1,5 @@
 import type { Song } from "../domain/types";
+import { clampScreen } from "../domain/song-screens";
 import { normalizeSpeech } from "./detect";
 
 // Song detection: match what the room sings against the lyrics of saved songs.
@@ -15,6 +16,7 @@ export type SongIndexEntry = {
 };
 export type SongIndex = { entries: SongIndexEntry[]; postings: Map<string, number[]> };
 export type SungMatch = { songId: string; sectionId: string; label: string; hits: number };
+export type SungPhraseMatch = SungMatch & { phrase: string };
 
 // Fillers that carry no meaning in a lyric line. Kept short: "you", "lord", "love" matter in songs.
 const FILLER = new Set(["a", "an", "the", "and", "oh", "o", "ah", "uh", "um", "la", "na", "yeah", "hey", "to", "of", "in"]);
@@ -126,11 +128,11 @@ function findSung(needle: string[], index: SongIndex, current: string | null): S
 }
 
 /** Try each recognizer alternative and keep the strongest match. */
-export function chooseSung(phrases: string[], index: SongIndex, current: string | null = null): SungMatch | null {
-  let best: SungMatch | null = null;
+export function chooseSung(phrases: string[], index: SongIndex, current: string | null = null): SungPhraseMatch | null {
+  let best: SungPhraseMatch | null = null;
   for (const phrase of phrases) {
     const match = matchSung(phrase, index, current);
-    if (match && (!best || match.hits > best.hits)) best = match;
+    if (match && (!best || match.hits > best.hits)) best = { ...match, phrase };
   }
   return best;
 }
@@ -141,6 +143,7 @@ export function chooseSung(phrases: string[], index: SongIndex, current: string 
  */
 export function screenForSung(heard: string, lines: string[], screens: Array<{ from: number; to: number }>, current = 0): number {
   if (screens.length < 2) return 0;
+  current = clampScreen(current, screens.length);
   const sung = words(heard).slice(-10).map(stem);
   if (!sung.length) return current;
   let best = current;

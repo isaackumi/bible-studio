@@ -3,6 +3,7 @@
   import { fade, scale } from "../../ui/motion";
   import { session } from "../../app/session.svelte";
   import { cleanFolder, sectionShort, sectionTone, songFolders } from "../../domain/song";
+  import { songOrder } from "../../domain/song-order";
   import { searchSongHits } from "../../domain/song-search";
   import { serviceFirst, serviceSongIds } from "../../domain/service-first";
   import type { Song } from "../../domain/types";
@@ -14,18 +15,24 @@
   // most sung, this service) and folders narrow it; the chosen song's parts sit beside the
   // results, ready for Preview or the screen. Everything works from the keyboard.
   let {
+    initial = "",
     onclose,
     onopen,
+    onlookup,
+    onai,
     clickLive = false,
   }: {
+    initial?: string;
     onclose: () => void;
     /** Open the song on the Songs page. */
     onopen: (songId: string) => void;
+    onlookup: (query: string) => void;
+    onai?: (query: string) => void;
     /** The Songs page's Click mode: Live sends a part straight to the screen. */
     clickLive?: boolean;
   } = $props();
 
-  let query = $state("");
+  let query = $state(untrack(() => initial));
   const lists = $derived(session.songLists);
   const folders = $derived(songFolders(session.songs, session.workspace.songFolders));
   /** A list id, or "folder:<name>". Starts on Recently used when there is history. */
@@ -36,6 +43,10 @@
   let selectedId = $state<string | null>(null);
   let input = $state<HTMLInputElement | undefined>();
   let listEl = $state<HTMLUListElement | undefined>();
+
+  $effect(() => {
+    if (initial) input?.select();
+  });
 
   const pool = $derived.by((): Song[] => {
     if (activeScope.startsWith("folder:")) {
@@ -97,18 +108,19 @@
     onclose();
   }
 
-  async function showPart(song: Song, sectionId: string, live = clickLive) {
-    session.previewSongSection(song, sectionId);
+  async function showPart(song: Song, sectionId: string, live = clickLive, slot?: number) {
+    session.previewSongSection(song, sectionId, slot);
     if (live) await session.take();
   }
 
   /** Start: the matching part (or the first) on Preview, or on the screen in Live mode. */
   async function start(live = clickLive) {
     const row = current;
-    const sectionId = row?.sectionId ?? row?.song.sections[0]?.id;
-    if (!row || !sectionId) return;
+    if (!row) return;
+    const sectionId = row.sectionId ?? songOrder(row.song)[0];
+    if (!sectionId) return;
     onopen(row.song.id);
-    await showPart(row.song, sectionId, live);
+    await showPart(row.song, sectionId, live, row.sectionId === null ? 0 : undefined);
     onclose();
   }
 
@@ -232,6 +244,12 @@
       <span><kbd>↑↓</kbd> {t("choose")}</span>
       <span><kbd>↵</kbd> {t("open")}</span>
       <span><kbd>⇧↵</kbd> {clickLive ? t("show it") : "start"}</span>
+      {#if query.trim()}
+        <div class="fallbacks">
+          <button type="button" class="desk-btn" onclick={() => onlookup(query)}>{t("Find lyrics online")}</button>
+          {#if onai}<button type="button" class="desk-btn" onclick={() => onai?.(query)}>{t("Look up a song with AI")}</button>{/if}
+        </div>
+      {/if}
     </footer>
   </div>
 </div>
@@ -297,8 +315,9 @@
   .detail-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line); }
   .detail-empty { margin: auto; color: var(--muted); font-size: 13px; }
 
-  .keys { flex: none; display: flex; gap: 16px; padding: 8px 18px; border-top: 1px solid var(--line); color: var(--muted); font-size: 11px; }
+  .keys { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 18px; border-top: 1px solid var(--line); color: var(--muted); font-size: 11px; }
   .keys kbd { margin-right: 4px; }
+  .fallbacks { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
 
   @media (max-width: 760px) {
     .finder-body { grid-template-columns: 1fr; }

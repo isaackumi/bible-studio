@@ -276,6 +276,26 @@ export function readHeader(line: string): { kind: SongSectionKind; label: string
 
 const stripChords = (line: string) => line.replace(/\[[^\]]*\]/g, "").replace(/\s{2,}/g, " ").trim();
 
+type LyricBlock = { header: ReturnType<typeof readHeader>; lines: string[]; chords?: string[] };
+type ParsedSong = { title?: string; author?: string; ccli?: string; copyright?: string; sections: SongSection[]; order?: string[]; secondLanguage?: string };
+type LyricParseOptions = { arrange?: boolean; title?: string; inferTitle?: boolean };
+const stanzaKey = ({ lines, chords }: LyricBlock) => JSON.stringify([lines, chords]);
+
+/** An unlabelled stanza that returns after another part can be treated as the refrain. */
+function repeatedStanza(blocks: LyricBlock[]): string | undefined {
+  if (blocks.some(({ header }) => header && sectionTone(header) === "chorus")) return undefined;
+  const seen = new Set<string>();
+  let previous: string | null = null;
+  for (const block of blocks) {
+    const key = !block.header && block.lines.length >= 2 ? stanzaKey(block) : null;
+    if (key !== null) {
+      if (previous !== key && seen.has(key)) return key;
+      seen.add(key);
+    }
+    previous = key;
+  }
+}
+
 /**
  * Turn pasted lyrics or a ChordPro file into song sections. Blank lines separate sections;
  * headers like "Verse 1", "[Chorus]" or "Bridge:" name them; unlabeled blocks become numbered
@@ -284,13 +304,14 @@ const stripChords = (line: string) => line.replace(/\[[^\]]*\]/g, "").replace(/\
 export function parseLyrics(
   text: string,
   newId: () => string = () => crypto.randomUUID(),
-): { title?: string; author?: string; ccli?: string; copyright?: string; sections: SongSection[] } {
+  { arrange = false, title: knownTitle = "", inferTitle = true }: LyricParseOptions = {},
+): ParsedSong {
   let title: string | undefined;
   let author: string | undefined;
   let ccli: string | undefined;
   let copyright: string | undefined;
-  const blocks: Array<{ header: { kind: SongSectionKind; label: string } | null; lines: string[]; chords?: string[] }> = [];
-  let current: (typeof blocks)[number] | null = null;
+  const blocks: LyricBlock[] = [];
+  let current: LyricBlock | null = null;
   const close = () => {
     if (current && current.lines.length) blocks.push(current);
     current = null;
@@ -326,7 +347,8 @@ export function parseLyrics(
       continue;
     }
     if (!line) {
-      close();
+      // People often leave a blank line after a heading as well as before it.
+      if (!current?.header || current.lines.length) close();
       continue;
     }
     const header = readHeader(line);
@@ -347,29 +369,54 @@ export function parseLyrics(
   close();
 
   // A single unlabeled one-line block at the top is the title, when no {title} was given.
-  if (!title && blocks.length > 1 && !blocks[0]!.header && blocks[0]!.lines.length === 1) {
-    title = blocks.shift()!.lines[0];
+  const first = blocks[0];
+  if (inferTitle && !title && blocks.length > 1 && first && !first.header && first.lines.length === 1) {
+    const line = first.lines[0]!;
+    if (!knownTitle.trim() || line.toLowerCase() === knownTitle.trim().toLowerCase()) {
+      title = line;
+      blocks.shift();
+    }
   }
 
+  const refrain = arrange ? repeatedStanza(blocks) : undefined;
   const sections: SongSection[] = [];
   for (const block of blocks) {
-    const kind = block.header?.kind ?? "verse";
-    const label = block.header?.label && !(kind === "verse" && /^verse$/i.test(block.header.label))
-      ? block.header.label
+    const header = block.header ?? (refrain && refrain === stanzaKey(block) ? { kind: "chorus" as const, label: "Chorus" } : null);
+    const kind = header?.kind ?? "verse";
+    const label = header?.label && !(kind === "verse" && /^verse$/i.test(header.label))
+      ? header.label
       : defaultLabel(kind, sections);
     sections.push({ id: newId(), kind, label, lines: block.lines, ...(block.chords ? { chords: block.chords } : {}) });
   }
   return { ...(title ? { title } : {}), ...(author ? { author } : {}), ...(ccli ? { ccli } : {}), ...(copyright ? { copyright } : {}), sections };
 }
 
-type ParsedSong = { title?: string; author?: string; ccli?: string; copyright?: string; sections: SongSection[]; order?: string[]; secondLanguage?: string };
-
 /** Pick the reader by file name and content: OpenLyrics, SongSelect .usr, SongSelect text, else plain lyrics / ChordPro. */
-export function parseSongFile(filename: string, text: string, newId: () => string = () => crypto.randomUUID()): ParsedSong {
+export function parseSongFile(filename: string, text: string, newId: () => string = () => crypto.randomUUID(), options: LyricParseOptions = {}): ParsedSong {
   if (/\.xml$/i.test(filename) || isOpenLyrics(text)) return parseOpenLyrics(text, newId);
   if (/\.usr$/i.test(filename) || (/^\s*\[File\]/m.test(text) && /^\s*Type\s*=\s*SongSelect/im.test(text))) return parseSongSelectUsr(text, newId);
-  if (/^\s*CCLI Song\s*#/im.test(text)) return parseSongSelectText(text, newId);
-  return parseLyrics(text, newId);
+  if (/^\s*CCLI Song\s*#/im.test(text)) return parseSongSelectText(text, newId, options.arrange);
+  return parseLyrics(text, newId, options);
+}
+
+/** Keep one copy of each identical chorus and every occurrence in the running order. */
+export function arrangePastedLyrics(text: string, { title, newId }: { title?: string; newId?: () => string } = {}): ParsedSong {
+  const parsed = parseSongFile("pasted.txt", text, newId, { arrange: true, title });
+  if (parsed.order) return parsed;
+  const choruses = new Map<string, string>();
+  const sections: SongSection[] = [];
+  const order = parsed.sections.map((section) => {
+    if (sectionTone(section) === "chorus") {
+      const key = JSON.stringify([section.label.toLowerCase(), section.lines, section.chords, section.second, section.rich]);
+      const existing = choruses.get(key);
+      if (existing) return existing;
+      choruses.set(key, section.id);
+    }
+    sections.push(section);
+    return section.id;
+  });
+  const arranged = cleanOrder(order, sections);
+  return arranged?.length === order.length ? { ...parsed, sections, order: arranged } : parsed;
 }
 
 function sectionFor(label: string, lines: string[], existing: SongSection[], newId: () => string): SongSection {
@@ -411,7 +458,7 @@ export function parseSongSelectUsr(text: string, newId: () => string = () => cry
  * SongSelect lyrics text download: title, labelled sections, then a footer with "CCLI Song #",
  * the writers, a "©" line, the terms-of-use line and the church's "CCLI License #".
  */
-export function parseSongSelectText(text: string, newId: () => string = () => crypto.randomUUID()): ParsedSong {
+export function parseSongSelectText(text: string, newId: () => string = () => crypto.randomUUID(), arrange = false): ParsedSong {
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
   const footerAt = lines.findIndex((line) => /^\s*CCLI Song\s*#/i.test(line));
   const body = footerAt >= 0 ? lines.slice(0, footerAt) : lines;
@@ -427,7 +474,7 @@ export function parseSongSelectText(text: string, newId: () => string = () => cr
   }
   const firstAt = body.findIndex((line) => line.trim());
   const title = firstAt >= 0 ? body[firstAt]!.trim() : "";
-  const parsed = parseLyrics(body.slice(firstAt + 1).join("\n"), newId);
+  const parsed = parseLyrics(body.slice(firstAt + 1).join("\n"), newId, { arrange, inferTitle: false });
   return {
     ...(title ? { title } : {}),
     ...(author ? { author } : {}),

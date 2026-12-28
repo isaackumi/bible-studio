@@ -293,10 +293,7 @@ export function startListening(handlers: ListenHandlers, filter: NoiseFilter = "
     next.onresult = (event) => {
       // Chrome splits speech into pieces ("first corinthians" | "thirteen four"). Keep the
       // finished pieces, like the desktop path, so a reference said across two is still whole.
-      let stitched: ReturnType<typeof stitchTranscript> | null = null;
-      let latest = "";
-      let final = false;
-      let pieceOptions: string[] = [];
+      let interim: { text: string; alternatives: string[]; latest: string } | null = null;
       for (let at = event.resultIndex; at < event.results.length; at += 1) {
         const result = event.results[at];
         if (!result) continue;
@@ -306,16 +303,21 @@ export function startListening(handlers: ListenHandlers, filter: NoiseFilter = "
           if (phrase) alternatives.push(phrase);
         }
         if (alternatives.length === 0) continue;
-        stitched = stitchTranscript(committed, { text: alternatives[0]!, final: result.isFinal, alternatives });
-        if (result.isFinal) committed = stitched.committed;
-        latest = alternatives[0]!;
-        final = result.isFinal;
-        pieceOptions = alternatives;
+        const latest = alternatives[0]!;
+        const stitched = stitchTranscript(committed, { text: latest, final: result.isFinal, alternatives });
+        // Keep the bare alternatives too, so a command heard second-best still counts. A result
+        // event can commit several phrases at once; each one is needed for lyrics and captions.
+        const choices = [...new Set([...stitched.alternatives, ...alternatives])];
+        networkErrors = 0;
+        if (result.isFinal) {
+          committed = stitched.committed;
+          handlers.onHeard(stitched.text, true, choices, latest);
+          interim = null;
+        } else {
+          interim = { text: stitched.text, alternatives: choices, latest };
+        }
       }
-      if (!stitched) return;
-      networkErrors = 0;
-      // The bare piece's alternatives too, so a short command heard second-best still counts.
-      handlers.onHeard(stitched.text, final, [...new Set([...stitched.alternatives, ...pieceOptions])], latest);
+      if (interim) handlers.onHeard(interim.text, false, interim.alternatives, interim.latest);
     };
     next.onerror = (event) => {
       if (event.error === "no-speech" || event.error === "aborted") return;
