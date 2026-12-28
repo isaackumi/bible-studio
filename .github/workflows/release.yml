@@ -17,6 +17,11 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      resume_macos_tag:
+        description: "Draft release tag with Windows and Linux assets already built"
+        required: false
+        type: string
 
 jobs:
   # Nothing ships that fails the checks CI runs.
@@ -25,6 +30,8 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.resume_macos_tag || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -57,6 +64,8 @@ jobs:
       id: ${{ steps.create.outputs.id }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.resume_macos_tag || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -66,8 +75,16 @@ jobs:
         id: create
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RESUME_TAG: ${{ inputs.resume_macos_tag }}
         run: |
           version="$(node -p "require('./package.json').version")"
+          if [[ -n "$RESUME_TAG" ]]; then
+            [[ "$RESUME_TAG" == "v$version" ]] || { echo "::error::Tag and app version differ."; exit 1; }
+            draft="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft)')"
+            id="$(jq -ser --arg tag "$RESUME_TAG" 'map(select(.tag_name == $tag)) | if length == 1 then .[0].id else error("Expected one matching draft release") end' <<< "$draft")"
+            echo "id=$id" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           npx vite-node scripts/release-notes.ts > notes.md
           id="$(gh api "repos/$GITHUB_REPOSITORY/releases" -f tag_name="v$version" -f target_commitish="$GITHUB_SHA" -f name="Church Studio v$version" -F draft=true -F body=@notes.md -q .id)"
           echo "id=$id" >> "$GITHUB_OUTPUT"
@@ -79,16 +96,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - platform: macos-15-intel
-            args: --target universal-apple-darwin
-          - platform: windows-latest
-            args: ""
-          - platform: ubuntu-22.04
-            args: ""
+        platform: ${{ fromJSON(inputs.resume_macos_tag && '["macos-26-intel"]' || '["macos-26-intel","windows-latest","ubuntu-22.04"]') }}
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.resume_macos_tag || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -154,7 +167,7 @@ jobs:
           # below): installed copies and the download buttons read the latest release.
           releaseId: ${{ needs.draft.outputs.id }}
           includeUpdaterJson: true
-          args: ${{ matrix.args }} --config {"bundle":{"createUpdaterArtifacts":true}}
+          args: ${{ runner.os == 'macOS' && '--target universal-apple-darwin' || '' }} --config {"bundle":{"createUpdaterArtifacts":true}}
 
   # All three platforms built: check the release has its update file, then make it the latest.
   publish:
