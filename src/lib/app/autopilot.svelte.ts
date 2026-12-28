@@ -171,7 +171,7 @@ export class Autopilot {
     const screens = this.host.songScreens(section);
     const base = `song:${song.id}:${section.id}`;
     const showingScreen = program.source?.startsWith(`${base}#`) ? Number(program.source.slice(base.length + 1)) || 0 : 0;
-    const screen = screenForSung(text, section.lines, screens, showingScreen);
+    const screen = screenForSung(match.phrase, section.lines, screens, showingScreen);
     const key = screens.length > 1 ? `${base}#${screen}` : base;
     const label = screens.length > 1 ? `${match.label} · ${screen + 1}/${screens.length}` : match.label;
 

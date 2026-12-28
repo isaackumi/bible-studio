@@ -44,7 +44,8 @@ describe("song detection", () => {
   });
 
   it("keeps the strongest recognizer alternative", () => {
-    expect(chooseSung(["hello there friends", "how great thou art how great thou art"], index)).toMatchObject({ songId: "how-great", sectionId: "c" });
+    const alternative = "how great thou art how great thou art";
+    expect(chooseSung(["hello there friends", alternative], index)).toMatchObject({ songId: "how-great", sectionId: "c", phrase: alternative });
   });
 });
 
@@ -57,6 +58,7 @@ describe("following a song line by line", () => {
   });
   it("keeps the screen showing when the words say nothing", () => {
     expect(screenForSung("hallelujah hallelujah", lines, screens, 1)).toBe(1);
+    expect(screenForSung("hallelujah hallelujah", lines, screens, 3)).toBe(1);
     expect(screenForSung("anything", lines, [{ from: 0, to: 4 }])).toBe(0);
   });
 });

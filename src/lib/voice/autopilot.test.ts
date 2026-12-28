@@ -26,6 +26,13 @@ describe("autopilot", () => {
     expect(hear(newPilot(), chorus, program, 2).action).toBe("live");
   });
 
+  it("can follow from one confirmed phrase within the song already showing", () => {
+    const target = { ...chorus, inService: false, confirmed: true };
+    expect(hear(newPilot(), target, showing("song:amazing:v1"), 1).action).toBe("live");
+    expect(hear(newPilot(), target, showing("song:other:v1"), 3).action).toBe("next");
+    expect(hear(newPilot(), target, showing("song:amazing:v1", "lyrics", true), 1).action).toBe("wait");
+  });
+
   it("starts a song of this service from an empty screen or the logo after three hearings", () => {
     for (const program of [showing(null, "empty"), showing(null, "logo")]) {
       expect(hear(newPilot(), chorus, program, 2).action).toBe("wait");
@@ -42,6 +49,7 @@ describe("autopilot", () => {
 
   it("never lights up a Black screen, and leaves a held screen alone", () => {
     expect(hear(newPilot(), chorus, showing(null, "black"), 5).action).toBe("next");
+    expect(hear(newPilot(), chorus, showing("song:amazing:v1", "black"), 5).action).toBe("next");
     expect(hear(newPilot(), chorus, showing("song:amazing:v1", "lyrics", true), 5).action).toBe("next");
   });
 

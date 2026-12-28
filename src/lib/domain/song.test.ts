@@ -3,7 +3,8 @@ import { applyProgramAction, createLiveState, frame, sameProgram, setPreview } f
 import { presentLyrics, presentScripture } from "./present";
 import { defaultTheme, sanitizeTheme } from "./theme";
 import type { Song } from "./types";
-import { creditFor, filterSongs, lyricsFor, parseSongFile, songCredit, moveSongSection, parseLyrics, sanitizeFolderNames, sanitizeSong, sectionPlace, sectionShort, sectionTone, songError, songFolders, songFromFile, stepSongSection } from "./song";
+import { arrangePastedLyrics, creditFor, filterSongs, lyricsFor, parseSongFile, songCredit, moveSongSection, parseLyrics, sanitizeFolderNames, sanitizeSong, sectionPlace, sectionShort, sectionTone, songError, songFolders, songFromFile, stepSongSection } from "./song";
+import { songSlots } from "./song-order";
 
 const theme = defaultTheme();
 
@@ -148,6 +149,34 @@ describe("paste-to-song lyric import", () => {
 
   it("returns nothing for empty input", () => {
     expect(parseLyrics("   \n\n ", id).sections).toEqual([]);
+  });
+
+  it("arranges a returning stanza as a chorus and preserves its places in the pasted order", () => {
+    const verse1 = "The lamps come on at dawn\nWe gather near the door";
+    const verse2 = "The room is full of voices\nWe take a breath together";
+    const refrain = "Carry peace from this room\nCarry kindness down the road";
+    const parsed = arrangePastedLyrics(["The Open Door", verse1, refrain, verse2, refrain, refrain].join("\n\n"), { newId: id });
+
+    expect(parsed.title).toBe("The Open Door");
+    expect(parsed.sections.map((section) => section.label)).toEqual(["Verse 1", "Chorus", "Verse 2"]);
+    expect(songSlots(parsed).map((section) => section.lines.join("\n"))).toEqual([verse1, refrain, verse2, refrain, refrain]);
+  });
+
+  it("keeps distinct chord voicings and explicit section labels in a pasted arrangement", () => {
+    const parsed = arrangePastedLyrics(
+      "[Chorus]\n[C] Carry peace\n\n[Bridge]\nLeave the door open\n\n[Chorus]\n[G] Carry peace\n\n[Chorus]\n[C] Carry peace",
+      { newId: id },
+    );
+
+    expect(parsed.sections.map((section) => section.label)).toEqual(["Chorus", "Bridge", "Chorus"]);
+    expect(songSlots(parsed).map((section) => section.chords?.[0] ?? section.lines[0]))
+      .toEqual(["[C] Carry peace", "Leave the door open", "[G] Carry peace", "[C] Carry peace"]);
+  });
+
+  it("keeps a one-line verse when the operator already entered the title", () => {
+    const parsed = arrangePastedLyrics("Leave the door open\n\n[Chorus]\n\nCarry peace", { title: "The Open Door", newId: id });
+    expect(parsed.sections.map((section) => [section.label, section.lines[0]]))
+      .toEqual([["Verse 1", "Leave the door open"], ["Chorus", "Carry peace"]]);
   });
 });
 
