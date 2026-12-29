@@ -1,6 +1,6 @@
 {
   "name": "church-studio",
-  "version": "0.6.23",
+  "version": "0.6.24",
   "description": "Offline church presentation studio",
   "private": true,
   "type": "module",

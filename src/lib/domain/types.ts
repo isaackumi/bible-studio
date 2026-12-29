@@ -36,6 +36,8 @@ export type Theme = {
   fontSize: number;
   /** Lyrics' own size: a room often wants songs bigger than verses. Unset: the same as `fontSize`. */
   songSize?: number;
+  /** Override the theme’s weight for Scripture frames. */
+  scriptureBold?: boolean;
   color: string;
   align: "left" | "center" | "right";
   vertical: "top" | "middle" | "bottom";

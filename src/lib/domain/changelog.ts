@@ -16,6 +16,15 @@ export type Release = { version: string; date: string; highlights: Highlight[] }
 
 export const CHANGELOG: Release[] = [
   {
+    version: "0.6.24",
+    date: "2026-12-29",
+    highlights: [
+      { icon: "layout", title: msg("More room in Studio"), text: msg("The canvas has more room, with one-click Preview, a collapsible Inspector and buttons to reorder pages."), show: null },
+      { icon: "settings", title: msg("Settings are easier to find"), text: msg("Open Settings from the gear in Studio. Categories collapse to make the list easier to scan."), show: null },
+      { icon: "bible", title: msg("Bold Scripture from Preview"), text: msg("Use the B button next to the verse size controls to toggle bold for Scripture."), show: null },
+    ],
+  },
+  {
     version: "0.6.23",
     date: "2026-12-28",
     highlights: [

@@ -213,7 +213,7 @@
   /** The theme's text panel, for words only (not timers, logos or cameras). */
   const panel = $derived(model.theme.panel && (model.layout === "scripture" || model.layout === "lyrics" || model.layout === "title" || model.layout === "lower-third") && !stream ? model.theme.panel : null);
   const dim = $derived(!nested && TEXT_LAYOUTS.has(model.layout) ? (model.theme.dim ?? 0) : 0);
-  const effects = $derived(effectsCss(model.style, model.theme));
+  const effects = $derived(effectsCss(model.style, model.theme, model.layout === "scripture" ? model.theme.scriptureBold : undefined));
 
   const justify = $derived(
     model.theme.vertical === "top" ? "flex-start" : model.theme.vertical === "bottom" ? "flex-end" : "center",

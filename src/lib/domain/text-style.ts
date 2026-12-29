@@ -97,10 +97,10 @@ function effectsOf(style: TextStyle): TextStyle {
 }
 
 /** CSS for the effects on a painted frame. */
-export function effectsCss(style: TextStyle | undefined, theme?: Theme): Record<string, string | undefined> {
+export function effectsCss(style: TextStyle | undefined, theme?: Theme, boldOverride?: boolean): Record<string, string | undefined> {
   const effects = { ...sanitizeTextStyle(theme?.effects), ...sanitizeTextStyle(style) };
   return {
-    "font-weight": effects.bold ? "700" : undefined,
+    "font-weight": (boldOverride ?? effects.bold) ? "700" : undefined,
     "font-style": effects.italic ? "italic" : undefined,
     "text-decoration": effects.underline ? "underline" : undefined,
     "text-transform": effects.uppercase ? "uppercase" : undefined,

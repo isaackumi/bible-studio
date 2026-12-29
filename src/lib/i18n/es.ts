@@ -2,6 +2,16 @@
 // as they are. Typed examples (John 3:16, ps23) and spoken commands (“next verse”) stay in English:
 // the scripture search and the voice recogniser read English book names and commands.
 export const es: Readonly<Record<string, string>> = {
+  "More room in Studio": "Más espacio en Studio",
+  "The canvas has more room, with one-click Preview, a collapsible Inspector and buttons to reorder pages.": "El lienzo tiene más espacio, con vista previa en un clic, un inspector plegable y botones para reordenar las páginas.",
+  "Settings are easier to find": "Ajustes más fáciles de encontrar",
+  "Open Settings from the gear in Studio. Categories collapse to make the list easier to scan.": "Abre los ajustes desde el engranaje de Studio. Las categorías se pliegan para facilitar la lectura.",
+  "Bold Scripture from Preview": "Escrituras en negrita desde la vista previa",
+  "Use the B button next to the verse size controls to toggle bold for Scripture.": "Usa el botón B junto a los controles de tamaño para activar o desactivar la negrita en las Escrituras.",
+  "Move page later": "Mover la página hacia el final",
+  "Move page earlier": "Mover la página hacia el principio",
+  "Bold Scripture": "Negrita para las Escrituras",
+  "Bold Scripture. A verse on Program changes at once.": "Negrita para las Escrituras. El versículo en directo cambia al instante.",
   "General": "General",
   "Library": "Biblioteca",
   "Devices": "Dispositivos",

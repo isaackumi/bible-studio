@@ -85,6 +85,7 @@ export function sanitizeTheme(theme: Theme): Theme {
     backdrop: sanitizeBackdrop(theme.backdrop),
     premium: theme.premium === true ? true : undefined,
     panel: sanitizePanel(theme.panel),
+    scriptureBold: typeof theme.scriptureBold === "boolean" ? theme.scriptureBold : undefined,
     songSize: typeof theme.songSize === "number" && Number.isFinite(theme.songSize) ? Math.min(220, Math.max(16, theme.songSize)) : undefined,
   };
 }

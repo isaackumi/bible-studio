@@ -31,7 +31,6 @@
   import { saveFile, savedName } from "../../platform/save-file";
   import { onWindows, openPrivacySettings, prepareListening } from "../../voice/listen";
   import Icon from "../Icon.svelte";
-  import BrandMark from "../BrandMark.svelte";
   import { BIBLE_CATALOG } from "../../bible/texts";
   import { usageCsv, usageReport, type UsageRow } from "../../domain/song-usage";
   import type { PcoPlan } from "../../integrations/pco";
@@ -445,6 +444,11 @@
 
   const requested = ALIASES[session.settingsSection] ?? session.settingsSection;
   let section = $state<SettingsSectionId>(isSettingsSection(requested) ? requested : "appearance");
+  let expandedGroup = $state<string | null>(null);
+  $effect(() => {
+    expandedGroup = visibleGroups.find((group) => group.items.some((item) => item.id === section))?.label ?? null;
+    settingsBody?.scrollTo({ top: 0 });
+  });
   let layoutName = $state("");
   let layoutSeen = $state("");
   let profileName = $state("");
@@ -609,25 +613,10 @@
 
 <svelte:window onkeydown={onSettingsKey} />
 
-<div class="settings-layer">
+<div class="settings-layer" class:over-studio={!!session.studio}>
   <button type="button" class="settings-backdrop" aria-label={t("Close settings")} onclick={close}></button>
   <div class="settings" role="dialog" tabindex="-1" aria-modal="true" aria-label={t("Settings")} use:modalFocus={".nav-search"}>
     <nav class="settings-nav" aria-label={t("Settings")}>
-      <button type="button" class="account-card" class:active={section === "account"} onclick={() => (section = "account")}>
-        {#if session.workspace.profile}
-          <span class="set-brand-mark avatar-mark" style:background={planById(session.plan).color}>{initials(session.workspace.profile.name)}</span>
-        {:else}
-          <span class="set-brand-mark app-tile"><BrandMark size={22} /></span>
-        {/if}
-        <span class="account-copy">
-          <strong>{session.workspace.profile?.name || session.workspace.churchName || "Church Studio"}</strong>
-          <span>
-            <b class="plan-chip" style:color={planById(session.plan).color}>{planById(session.plan).name}{session.trialDays > 0 && session.workspace.entitlement.plan === "free" ? ` ${t("trial")}` : ""}</b>
-            · {session.workspace.profile ? session.workspace.churchName || t("Plan & account") : t("Sign in")}
-          </span>
-        </span>
-        <Icon name="chevron-right" size={14} />
-      </button>
       <!-- Opens the search over everything in Settings; typing here starts it with those letters. -->
       <button
         type="button"
@@ -647,25 +636,43 @@
         <kbd>{keys("⌘F")}</kbd>
       </button>
       <div class="nav-list">
-        {#each visibleGroups as group (group.label)}
-          <p class="nav-group">{t(group.label)}</p>
-          {#each group.items as item (item.id)}
-            <button type="button" class="nav-item" class:active={section === item.id} aria-current={section === item.id ? "page" : undefined} onclick={() => (section = item.id)}>
-              <span class="tile" style:background={item.color}><Icon name={item.icon} size={14} /></span>
-              <span class="nav-title">{t(item.title)}</span>
-            </button>
-          {/each}
+        {#each visibleGroups as group, index (group.label)}
+          {@const open = expandedGroup === group.label}
+          {@const current = group.items.some((item) => item.id === section)}
+          <button type="button" class="nav-group" class:current aria-expanded={open} aria-controls={'settings-group-' + index} onclick={() => (expandedGroup = open ? null : group.label)}>
+            <span>{t(group.label)}</span><Icon name={open ? "chevron-down" : "chevron-right"} size={14} />
+          </button>
+          <div id={'settings-group-' + index} class="nav-pages" hidden={!open}>
+            {#each group.items as item (item.id)}
+              <button type="button" class="nav-item" class:active={section === item.id} aria-current={section === item.id ? "page" : undefined} onclick={() => (section = item.id)}>
+                <Icon name={item.icon} size={16} />
+                <span class="nav-title">{t(item.title)}</span>
+              </button>
+            {/each}
+          </div>
         {/each}
+        <button type="button" class="nav-group" class:current={section === "account"} aria-current={section === "account" ? "page" : undefined} onclick={() => (section = "account")}>
+          <span>{t(ACCOUNT.title)}</span><Icon name="chevron-right" size={14} />
+        </button>
       </div>
+      <select class="nav-select" aria-label={t("Settings")} value={section} onchange={(event) => {
+        const value = event.currentTarget.value;
+        if (isSettingsSection(value)) section = value;
+      }}>
+        {#each visibleGroups as group (group.label)}
+          <optgroup label={t(group.label)}>
+            {#each group.items as item (item.id)}
+              <option value={item.id}>{t(item.title)}</option>
+            {/each}
+          </optgroup>
+        {/each}
+        <option value="account">{t(ACCOUNT.title)}</option>
+      </select>
     </nav>
 
     <div class="settings-body" bind:this={settingsBody}>
       <header class="set-head">
-        <span class="tile big" style:background={page?.color}><Icon name={page?.icon ?? "settings"} size={22} /></span>
-        <div class="head-copy">
-          <h2>{page ? t(page.title) : ""}</h2>
-          <p>{page ? t(page.about) : ""}</p>
-        </div>
+        <h2>{page ? t(page.title) : ""}</h2>
         <button type="button" class="icon-close" aria-label={t("Close settings")} title={t("Close (Esc)")} onclick={close}><Icon name="close" size={16} /></button>
       </header>
 
@@ -2002,6 +2009,7 @@
   .stage-mini-clock .m-now { display: block; width: 100%; background: rgb(255 255 255 / 0.3); }
   /* Layer and window */
   .settings-layer { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; }
+  .settings-layer.over-studio { z-index: 65; }
   .settings-backdrop {
     position: absolute;
     inset: 0;
@@ -2035,29 +2043,6 @@
     border-right: 1px solid var(--line);
     background: color-mix(in srgb, var(--desk) 70%, var(--panel));
   }
-  .account-card {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    width: 100%;
-    margin: 0 0 12px;
-    padding: 9px 10px;
-    border: 1px solid transparent;
-    border-radius: 12px;
-    background: color-mix(in srgb, var(--ink) 5%, transparent);
-    color: var(--ink);
-    font: inherit;
-    text-align: left;
-    flex: none;
-  }
-  .account-card:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
-  .account-card.active { background: color-mix(in srgb, var(--accent) 14%, transparent); }
-  .account-card > :global(svg) { color: var(--muted); flex: none; }
-  .set-brand-mark.app-tile { background: #111010; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); }
-  .set-brand-mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; color: #fff; flex: none; box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.2); }
-  .account-copy { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
-  .account-copy strong { font-size: 14px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .account-copy span { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .nav-search {
     display: flex;
     align-items: center;
@@ -2084,62 +2069,38 @@
   @media (prefers-reduced-motion: reduce) {
     .settings-body :global(.found-setting) { animation: none; box-shadow: 0 0 0 2px var(--accent); }
   }
-  .nav-list {
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    margin: 0 -6px;
-    padding: 6px 6px 18px;
-    scrollbar-width: thin;
-    /* Fades at both ends say the list goes on. */
-    mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 22px), transparent 100%);
-  }
-  /* The list scrolls; rows keep their height instead of being squeezed. */
-  .nav-list > * { flex: none; }
-  .nav-group { margin: 18px 10px 6px; font-size: 11px; font-weight: 650; letter-spacing: 0.02em; color: color-mix(in srgb, var(--muted) 85%, transparent); }
-  .nav-group:first-child { margin-top: 6px; }
-  .nav-item {
+  .nav-list { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; }
+  .nav-group, .nav-item {
     display: flex;
     align-items: center;
-    gap: 11px;
+    gap: 9px;
     width: 100%;
-    height: 34px;
-    padding: 0 10px 0 7px;
+    min-height: 36px;
+    padding: 6px 10px;
     border: 0;
-    border-radius: 9px;
-    background: transparent;
-    color: color-mix(in srgb, var(--ink) 88%, var(--muted));
-    font: inherit;
-    font-size: 13.5px;
-    font-weight: 500;
-    text-align: left;
-    transition: background 120ms;
-  }
-  .nav-item:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); }
-  .nav-item.active { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--ink); }
-  .nav-item.active .nav-title { font-weight: 650; }
-  .nav-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-  .nav-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tile {
-    display: grid;
-    place-items: center;
-    width: 24px;
-    height: 24px;
-    flex: none;
     border-radius: 7px;
-    color: #fff;
-    box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.18), 0 1px 2px rgba(0, 0, 0, 0.25);
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 13px;
+    text-align: left;
   }
-  .tile.big { width: 42px; height: 42px; border-radius: 11px; }
+  .nav-group { justify-content: space-between; font-weight: 650; }
+  .nav-group.current, .nav-group:hover, .nav-item:hover, .nav-item.active { color: var(--ink); }
+  .nav-group:hover, .nav-item:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+  .nav-item.active, .nav-group[aria-current="page"] { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+  .nav-item.active :global(svg) { color: var(--accent-text); }
+  .nav-item:focus-visible, .nav-group:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .nav-pages { padding: 0 0 6px 10px; }
+  .nav-title { overflow-wrap: anywhere; }
+  .nav-select { display: none; }
 
   /* Page */
   .settings-body { min-width: 0; overflow-x: hidden; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: 0 36px 44px; }
   /* Pages read best at a steady width on wide windows. */
   .settings-body > :global(*:not(.set-head)) { width: 100%; max-width: 820px; }
   .set-head {
+    flex: none;
     position: sticky;
     top: 0;
     z-index: 2;
@@ -2152,9 +2113,7 @@
     backdrop-filter: blur(10px);
     border-bottom: 1px solid var(--line);
   }
-  .head-copy { flex: 1; min-width: 0; }
-  .set-head h2 { margin: 0; font-size: 21px; font-weight: 700; letter-spacing: -0.015em; }
-  .set-head p { margin: 3px 0 0; color: var(--muted); font-size: 13px; }
+  .set-head h2 { flex: 1; min-width: 0; margin: 0; font-size: 21px; font-weight: 700; letter-spacing: -0.015em; }
   .icon-close {
     display: grid;
     place-items: center;
@@ -2259,9 +2218,7 @@
   @keyframes spin { to { transform: rotate(360deg); } }
 
   /* Account */
-  .avatar, .avatar-mark { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 50%; color: #fff; font-size: 13px; font-weight: 800; letter-spacing: 0.02em; }
-  .avatar-mark { border-radius: 50%; }
-  .plan-chip { font-weight: 700; }
+  .avatar { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 50%; color: #fff; font-size: 13px; font-weight: 800; letter-spacing: 0.02em; }
   .sign-in { display: flex; gap: 8px; flex-wrap: wrap; }
   /* Where you are signed in: each computer with its system's mark, newest use first, this one on top. */
   .computers { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 2px; }
@@ -2412,10 +2369,16 @@
   }
 
   @media (max-width: 760px) {
-    .settings { grid-template-columns: 1fr; height: min(92dvh, 760px); }
-    .settings-nav { border-right: 0; border-bottom: 1px solid var(--line); max-height: 220px; }
-    .row { flex-direction: column; align-items: stretch; }
-    .row .field { width: 100%; }
+    .settings { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); height: min(92dvh, 760px); }
+    .settings-nav { border-right: 0; border-bottom: 1px solid var(--line); padding: 12px 16px; }
+    .nav-list { display: none; }
+    .nav-select { display: block; width: 100%; min-height: 34px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); font: inherit; }
+    .settings-body { padding: 0 16px 24px; }
+    .set-head { margin: 0 -16px; padding: 12px 16px; }
+    .settings-body :global(.row) { flex-direction: column; align-items: stretch; gap: 8px; }
+    .settings-body :global(.row .field), .settings-body :global(.row select.field) { width: 100%; }
+    .settings-body :global(.row-end) { flex-wrap: wrap; min-width: 0; }
+    .settings-body :global(.row-end.wrap) { max-width: 100%; justify-content: flex-start; }
   }
   .key-btn { min-width: 64px; height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--field); color: var(--ink); font: inherit; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
   .key-btn:hover { border-color: color-mix(in srgb, var(--ink) 30%, var(--line)); }

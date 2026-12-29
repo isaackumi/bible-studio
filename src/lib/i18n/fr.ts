@@ -1,5 +1,15 @@
 // French. The English line is the key; keep the {placeholders} as they are.
 export const fr: Readonly<Record<string, string>> = {
+  "More room in Studio": "Plus de place dans Studio",
+  "The canvas has more room, with one-click Preview, a collapsible Inspector and buttons to reorder pages.": "Le canevas est plus dégagé, avec un aperçu en un clic, un inspecteur repliable et des boutons pour réorganiser les pages.",
+  "Settings are easier to find": "Des réglages plus faciles à trouver",
+  "Open Settings from the gear in Studio. Categories collapse to make the list easier to scan.": "Ouvrez les réglages avec la roue dentée dans Studio. Les catégories se replient pour faciliter la lecture.",
+  "Bold Scripture from Preview": "Les Écritures en gras depuis l’aperçu",
+  "Use the B button next to the verse size controls to toggle bold for Scripture.": "Utilisez le bouton B près des réglages de taille pour mettre les versets en gras.",
+  "Move page later": "Déplacer la page vers la fin",
+  "Move page earlier": "Déplacer la page vers le début",
+  "Bold Scripture": "Écriture en gras",
+  "Bold Scripture. A verse on Program changes at once.": "Écriture en gras. Le verset à l’écran change immédiatement.",
   // Settings pages
   General: "Général",
   Library: "Bibliothèque",

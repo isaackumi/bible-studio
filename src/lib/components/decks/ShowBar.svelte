@@ -280,4 +280,8 @@
   .fold { color: rgb(255 255 255 / 0.6); }
   :is(.round, .pill, .grip, .state.small):focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
   @media (prefers-reduced-motion: reduce) { .dot.on { animation: none; } }
+  @media (max-width: 1050px) {
+    .showbar { position: static; z-index: auto; transform: none !important; align-self: stretch; flex-wrap: wrap; border-radius: 10px; padding: 6px; gap: 4px; }
+    .showbar .grip { display: none; }
+  }
 </style>

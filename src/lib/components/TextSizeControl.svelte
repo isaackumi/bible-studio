@@ -18,6 +18,9 @@
     <span class="now">{size}</span>
   {/if}
   <button type="button" aria-label={songs ? t("Larger song text") : t("Larger verse text")} data-tip={songs ? t("Larger song text. A song on Program changes at once.") : t("Larger verse text. A verse on Program changes at once.")} disabled={size >= FONT_SIZE_MAX} onclick={() => session.stepTextSize(kind, 1)}>A<small>+</small></button>
+  {#if !songs}
+    <button type="button" class="bold" aria-label={t("Bold Scripture")} aria-pressed={session.scriptureBold} data-tip={t("Bold Scripture. A verse on Program changes at once.")} onclick={session.toggleScriptureBold}>B</button>
+  {/if}
 </span>
 
 <style>
@@ -26,5 +29,7 @@
   .now { display: inline-grid; place-items: center; border-inline: 1px solid var(--line); color: var(--muted); font-weight: 600; font-variant-numeric: tabular-nums; }
   button:hover:not(:disabled) { background: var(--field); }
   button:disabled { color: var(--muted); opacity: 0.5; }
+  .bold { border-inline-start: 1px solid var(--line); }
+  .bold[aria-pressed="true"] { color: var(--accent-text); background: var(--field); }
   small { font-size: 11px; }
 </style>

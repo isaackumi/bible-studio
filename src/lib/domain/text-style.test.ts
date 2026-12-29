@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { effectsCss, encodeTextStyle, parseTextStyle, positionOf, sanitizeTextStyle, styleModel, withPosition } from "./text-style";
-import { defaultTheme, emptyModel } from "./theme";
+import { defaultTheme, emptyModel, sanitizeTheme } from "./theme";
 
 describe("text style", () => {
   it("keeps only valid fields and clamps size", () => {
@@ -38,5 +38,13 @@ describe("text style", () => {
     const model = styleModel(emptyModel(theme), { italic: false });
     expect(model.style).toEqual({ italic: false, shadow: true });
     expect(effectsCss(model.style, theme)).toMatchObject({ "font-style": undefined, "text-shadow": expect.stringContaining("rgba") });
+  });
+
+  it("preserves the Scripture weight override and applies it ahead of other bold effects", () => {
+    const theme = sanitizeTheme({ ...defaultTheme(), scriptureBold: false });
+    expect(theme.scriptureBold).toBe(false);
+    expect(effectsCss({ bold: true }, theme, theme.scriptureBold)["font-weight"]).toBeUndefined();
+    expect(effectsCss({ bold: true }, theme)["font-weight"]).toBe("700");
+    expect(effectsCss({ bold: false }, theme, true)["font-weight"]).toBe("700");
   });
 });

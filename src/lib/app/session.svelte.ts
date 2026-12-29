@@ -8757,6 +8757,25 @@ class Session {
     if (program.model.layout === layout) this.live = replaceProgramModel(this.live, sized(program.model), "cut");
   };
 
+  get scriptureBold(): boolean {
+    const model = this.live.preview.model;
+    const scripture = model.layout === "scripture";
+    const theme = scripture ? model.theme : this.theme();
+    return theme.scriptureBold ?? (scripture ? model.style?.bold : undefined) ?? theme.effects?.bold ?? false;
+  }
+
+  toggleScriptureBold = () => {
+    const scriptureBold = !this.scriptureBold;
+    this.storeTheme({ ...this.theme(), scriptureBold });
+    const changeWeight = (model: PresentationModel) => ({ ...model, theme: { ...model.theme, scriptureBold } });
+    const { preview, program } = this.live;
+    if (preview.model.layout === "scripture") this.live = setPreview(this.live, { ...preview, model: changeWeight(preview.model) });
+    if (program.model.layout === "scripture") {
+      this.live = replaceProgramModel(this.live, changeWeight(program.model), "cut");
+      void this.pushProgram();
+    }
+  };
+
   private storeTheme(theme: Theme): Theme {
     const next = sanitizeTheme(theme);
     this.themes = this.themes.map((entry) => (entry.id === next.id ? next : entry));

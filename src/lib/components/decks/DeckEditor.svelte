@@ -15,11 +15,13 @@
     duplicatePage,
     insertPage,
     isUntouchedPage,
+    MAX_DECK_PAGES,
     movePage,
     removePage,
     replacePage,
     type SlideDeck,
   } from "../../domain/decks";
+  import Icon from "../Icon.svelte";
   import DeckThumb from "./DeckThumb.svelte";
   import ElementInspector from "./ElementInspector.svelte";
   import PageCanvas from "./PageCanvas.svelte";
@@ -38,6 +40,21 @@
   // The editor works on a copy taken when it opens.
   let draft = $state<SlideDeck>(untrack(() => JSON.parse(JSON.stringify(deck))));
   let pageIndex = $state(0);
+  let viewportWidth = $state(1280);
+  let inspectorChoice = $state<boolean | null>(null);
+  const inspectorOpen = $derived(inspectorChoice ?? viewportWidth > 1050);
+  function selectPage(index: number) {
+    if (index === pageIndex) return;
+    pageIndex = index;
+    selectedId = null;
+    alsoFor = { primary: null, ids: [] };
+    editingText = null;
+  }
+
+  function toggleInspector() {
+    inspectorChoice = !inspectorOpen;
+    if (inspectorChoice && viewportWidth <= 1050) panel = null;
+  }
   let selectedId = $state<string | null>(null);
   /** Picked with the selected element (Shift-click, or the rest of its group); cleared whenever the selection changes elsewhere. */
   let alsoFor = $state<{ primary: string | null; ids: string[] }>({ primary: null, ids: [] });
@@ -85,8 +102,10 @@
   }
   const grouped = $derived(pickedIds.length > 1 && pickedIds.every((id) => { const group = page.layers.find((layer) => layer.id === id)?.group; return !!group && group === page.layers.find((layer) => layer.id === selectedId)?.group; }));
   let zoom = $state(100);
-  let undoStack = $state<string[]>([]);
-  let redoStack = $state<string[]>([]);
+  type EditStep = { deck: string; pageIndex: number };
+  let undoStack = $state<EditStep[]>([]);
+  let redoStack = $state<EditStep[]>([]);
+  const editStep = (): EditStep => ({ deck: JSON.stringify(draft), pageIndex });
   let savedJson = $state(untrack(() => JSON.stringify(deck)));
   let editingText = $state<string | null>(null);
   let confirmClose = $state(false);
@@ -106,7 +125,7 @@
   const images = $derived(session.media.filter((asset) => asset.kind === "image"));
 
   function snapshot() {
-    undoStack = [...undoStack.slice(-79), JSON.stringify(draft)];
+    undoStack = [...undoStack.slice(-79), editStep()];
     redoStack = [];
   }
   /** One history step for a finished change to the current page. */
@@ -128,28 +147,53 @@
     draft = replacePage(draft, pageIndex, next);
   }
   function commitDeck(next: SlideDeck) {
+    if (next === draft) return;
     snapshot();
     draft = next;
+  }
+  function insertBlank() {
+    if (draft.pages.length >= MAX_DECK_PAGES) return;
+    commitDeck(addPage(draft, pageIndex));
+    selectPage(pageIndex + 1);
+  }
+  function duplicateCurrentPage() {
+    if (draft.pages.length >= MAX_DECK_PAGES) return;
+    commitDeck(duplicatePage(draft, pageIndex));
+    selectPage(pageIndex + 1);
+  }
+  function reorderPage(from: number, to: number) {
+    if (from === to || to < 0 || to >= draft.pages.length) return;
+    commitDeck(movePage(draft, from, to));
+    if (from === pageIndex) pageIndex = to;
+    else selectPage(to);
+  }
+  function deleteCurrentPage() {
+    if (draft.pages.length <= 1) return;
+    commitDeck(removePage(draft, pageIndex));
+    pageIndex = Math.min(pageIndex, draft.pages.length - 1);
+    pickLayer(null);
   }
   function undo() {
     const last = undoStack.at(-1);
     if (!last) return;
-    redoStack = [...redoStack, JSON.stringify(draft)];
+    redoStack = [...redoStack, editStep()];
     undoStack = undoStack.slice(0, -1);
-    draft = JSON.parse(last);
-    pageIndex = Math.min(pageIndex, draft.pages.length - 1);
+    draft = JSON.parse(last.deck);
+    selectPage(last.pageIndex);
   }
   function redo() {
     const next = redoStack.at(-1);
     if (!next) return;
-    undoStack = [...undoStack, JSON.stringify(draft)];
+    undoStack = [...undoStack, editStep()];
     redoStack = redoStack.slice(0, -1);
-    draft = JSON.parse(next);
+    draft = JSON.parse(next.deck);
+    selectPage(next.pageIndex);
   }
 
   function save() {
     session.saveDeck(draft);
     savedJson = JSON.stringify(draft);
+    confirmClose = false;
   }
   function close() {
     if (dirty && !confirmClose) {
@@ -177,6 +221,7 @@
     imageMenu = false;
   }
   let showMenu = $state(false);
+  let shapesMenu = $state(false);
   let designsMenu = $state(false);
   let loopSeconds = $state(8);
   /**
@@ -211,8 +256,12 @@
   }
   /** The full-size template gallery, over the studio. */
   let templates = $state(false);
-  /** The panel open beside the canvas; Templates first, so a church sees them straight away. */
-  let panel = $state<StudioPanel | null>("templates");
+  let panel = $state<StudioPanel | null>(untrack(() => startWith === "templates" || (draft.pages.length === 1 && isUntouchedPage(draft.pages[0]!)) ? "templates" : null));
+
+  function togglePanel(next: StudioPanel) {
+    panel = panel === next ? null : next;
+    if (panel && viewportWidth <= 1050) inspectorChoice = false;
+  }
   /** The template browser, loaded with the panel (it carries every template). */
   const browser = import("./TemplateBrowser.svelte");
   /** The other panels (ready-made text, shapes, icons, backgrounds), loaded with the first one opened. */
@@ -237,8 +286,10 @@
       commitPage({ ...next, id: page.id });
       return;
     }
-    commitDeck(insertPage(draft, next, pageIndex));
-    pageIndex = pageIndex + 1;
+    const inserted = insertPage(draft, next, pageIndex);
+    if (inserted === draft) return;
+    commitDeck(inserted);
+    selectPage(pageIndex + 1);
   }
   const actions: StudioActions = {
     addText: (pieces) => {
@@ -310,7 +361,14 @@
   function onkeydown(event: KeyboardEvent) {
     const target = event.target as HTMLElement | null;
     const typing = target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable);
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
+    if (event.defaultPrevented || session.settingsOpen || templates || iconPicker) return;
+    if (event.key === "Escape" && editingText) {
+      event.preventDefault();
+      event.stopPropagation();
+      editingText = null;
+      return;
+    }
+    if (!typing && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
       event.preventDefault();
       event.stopPropagation();
       if (event.shiftKey) redo();
@@ -324,6 +382,11 @@
     }
     if (typing) return;
     const command = event.metaKey || event.ctrlKey;
+    if (command && event.key.toLowerCase() === "d" && !selected) {
+      event.preventDefault();
+      duplicateCurrentPage();
+      return;
+    }
     // Copy, paste and duplicate an element; arrows nudge it; brackets change what is in front.
     if (command && event.key.toLowerCase() === "c" && selected) {
       clipboard = $state.snapshot(selected) as CompositionLayer;
@@ -376,14 +439,13 @@
       selectedId = null;
     } else if (event.key === "Escape") {
       event.preventDefault();
-      if (showMenu || designsMenu) {
-        showMenu = designsMenu = false;
+      event.stopPropagation();
+      if (showMenu || designsMenu || shapesMenu || imageMenu) {
+        showMenu = designsMenu = shapesMenu = imageMenu = false;
         return;
       }
       // A window over the studio closes first; the studio only on the next Escape.
-      if (templates) templates = false;
-      else if (panel && !selectedId && !editingText && !iconPicker) panel = null;
-      else if (iconPicker) iconPicker = null;
+      if (panel && !selectedId && !editingText) panel = null;
       else if (editingText) editingText = null;
       else if (selectedId) selectedId = null;
       else close();
@@ -393,7 +455,7 @@
   const editing = $derived(editingText ? page.layers.find((layer) => layer.id === editingText) ?? null : null);
 </script>
 
-<svelte:window onkeydowncapture={onkeydown} />
+<svelte:window bind:innerWidth={viewportWidth} onkeydowncapture={onkeydown} />
 
 <div class="deck-editor" role="dialog" aria-modal="true" aria-label={t("Edit {name}", { name: draft.name })}>
   <header>
@@ -416,12 +478,12 @@
       <button type="button" aria-label={t("Undo")} title={keys(t("Undo (⌘Z)"))} disabled={!undoStack.length} onclick={undo}>↶</button>
       <button type="button" aria-label={t("Redo")} title={keys(t("Redo (⇧⌘Z)"))} disabled={!redoStack.length} onclick={redo}>↷</button>
     </div>
-    <span class="status">{dirty ? t("Unsaved changes") : t("Saved")}</span>
+    <span class="status">{dirty ? t("Unsaved changes") : ""}</span>
+    <button type="button" class="preview-button" onclick={() => present("preview")}>{t("Preview")}</button>
     <span class="menu-wrap">
       <button type="button" class="show-btn" aria-haspopup="menu" aria-expanded={showMenu} onclick={() => { showMenu = !showMenu; designsMenu = false; }}>{t("Show")} <span aria-hidden="true">▾</span></button>
       {#if showMenu}
         <div class="menu show-menu" role="menu">
-          <button type="button" role="menuitem" onclick={() => present("preview")}><strong>{t("Put this page on Preview")}</strong><small>{t("Then press LIVE when you are ready.")}</small></button>
           <button type="button" role="menuitem" onclick={() => present("live")}><strong>{t("Show this page now")}</strong><small>{t("Straight to the screens.")}</small></button>
           <button type="button" role="menuitem" onclick={() => present("service")}><strong>{t("Add to the service")}</strong><small>{t("Its pages run in order with Next.")}</small></button>
           {#if draft.pages.length > 1}
@@ -438,13 +500,14 @@
       {/if}
     </span>
     <button type="button" class="save" disabled={!dirty} onclick={save}>{t("Save changes")}</button>
+    <button type="button" class="studio-settings" aria-label={t("Settings")} title={t("Settings")} onclick={() => session.openSettings("appearance")}><Icon name="settings" size={17} /></button>
     <button type="button" class="close" class:warn={confirmClose} onclick={close}>{confirmClose ? t("Discard changes?") : t("Close")}</button>
   </header>
 
-  <div class="body" class:panel-open={!!panel}>
+  <div class="body" class:panel-open={!!panel} class:inspector-closed={!inspectorOpen}>
     <nav class="rail" aria-label={t("Studio tools")}>
       {#each RAIL as item (item.id)}
-        <button type="button" class:on={panel === item.id} aria-pressed={panel === item.id} onclick={() => (panel = panel === item.id ? null : item.id)}>
+        <button type="button" class:on={panel === item.id} aria-pressed={panel === item.id} onclick={() => togglePanel(item.id)}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={item.icon} /></svg>
           <span>{t(item.label)}</span>
         </button>
@@ -478,12 +541,19 @@
     <main class="work">
       <div class="toolbar" role="toolbar" aria-label={t("Add to page")}>
         <button type="button" onclick={addText}>{t("Text")}</button>
-        <button type="button" onclick={() => addShape("rect")}>{t("Rectangle")}</button>
-        <button type="button" onclick={() => addShape("ellipse")}>{t("Ellipse")}</button>
-        <button type="button" onclick={() => addShape("line")}>{t("Line")}</button>
+        <span class="menu-wrap">
+          <button type="button" aria-expanded={shapesMenu} onclick={() => { shapesMenu = !shapesMenu; imageMenu = false; }}>{t("Shapes")} <span aria-hidden="true">▾</span></button>
+          {#if shapesMenu}
+            <div class="menu">
+              <button type="button" onclick={() => { addShape("rect"); shapesMenu = false; }}>{t("Rectangle")}</button>
+              <button type="button" onclick={() => { addShape("ellipse"); shapesMenu = false; }}>{t("Ellipse")}</button>
+              <button type="button" onclick={() => { addShape("line"); shapesMenu = false; }}>{t("Line")}</button>
+            </div>
+          {/if}
+        </span>
         <button type="button" onclick={openIcons}>{t("Icon")}</button>
         <span class="menu-wrap">
-          <button type="button" aria-haspopup="menu" aria-expanded={imageMenu} onclick={() => (imageMenu = !imageMenu)}>{t("Image")}</button>
+          <button type="button" aria-haspopup="menu" aria-expanded={imageMenu} onclick={() => { imageMenu = !imageMenu; shapesMenu = false; }}>{t("Image")}</button>
           {#if imageMenu}
             <div class="menu" role="menu">
               {#if images.length === 0}
@@ -496,8 +566,7 @@
           {/if}
         </span>
         <button type="button" onclick={addQr}>{t("QR code")}</button>
-        <span class="divider"></span>
-        <button type="button" class="tpl" onclick={() => (templates = true)}>{t("Templates")}</button>
+        <button type="button" class="inspector-toggle" aria-expanded={inspectorOpen} onclick={toggleInspector}>{t("Inspector")}</button>
       </div>
       <div class="canvas-area">
         <PageCanvas
@@ -519,8 +588,10 @@
         </label>
         <span class="page-of">{t("Page {index} of {count}", { index: pageIndex + 1, count: draft.pages.length })}</span>
         <span class="page-actions">
-          <button type="button" onclick={() => commitDeck(duplicatePage(draft, pageIndex))}>{t("Duplicate page")}</button>
-          <button type="button" disabled={draft.pages.length <= 1} onclick={() => { commitDeck(removePage(draft, pageIndex)); pageIndex = Math.max(0, Math.min(pageIndex, draft.pages.length - 1)); selectedId = null; }}>{t("Delete page")}</button>
+          <button type="button" aria-label={t("Move page earlier")} title={t("Move page earlier")} disabled={pageIndex === 0} onclick={() => reorderPage(pageIndex, pageIndex - 1)}><Icon name="chevron-left" size={14} /></button>
+          <button type="button" aria-label={t("Move page later")} title={t("Move page later")} disabled={pageIndex >= draft.pages.length - 1} onclick={() => reorderPage(pageIndex, pageIndex + 1)}><Icon name="chevron-right" size={14} /></button>
+          <button type="button" disabled={draft.pages.length >= MAX_DECK_PAGES} onclick={duplicateCurrentPage}>{t("Duplicate page")}</button>
+          <button type="button" disabled={draft.pages.length <= 1} onclick={deleteCurrentPage}>{t("Delete page")}</button>
         </span>
       </div>
       <ol class="pages" aria-label={t("Pages")}>
@@ -533,31 +604,32 @@
             ondragover={(event) => event.preventDefault()}
             ondrop={(event) => {
               event.preventDefault();
-              if (dragFrom !== null && dragFrom !== index) {
-                commitDeck(movePage(draft, dragFrom, index));
-                pageIndex = index;
-              }
+              if (dragFrom !== null) reorderPage(dragFrom, index);
               dragFrom = null;
             }}
             ondragend={() => (dragFrom = null)}
           >
             {#if liveIndex === index}<em class="badge live">{t("LIVE")}</em>{:else if previewIndex === index}<em class="badge preview">{t("PREVIEW")}</em>{/if}
-            <button type="button" class="page" class:is-live={liveIndex === index} style:--aspect={screenAspect} aria-label={t("Page {index}", { index: index + 1 })} aria-current={index === pageIndex} onclick={() => { pageIndex = index; selectedId = null; }}>
+            <button type="button" class="page" class:is-live={liveIndex === index} style:--aspect={screenAspect} aria-label={t("Page {index}", { index: index + 1 })} aria-current={index === pageIndex} title={entry.name} onclick={() => selectPage(index)}>
               <DeckThumb page={entry} />
             </button>
             <span class="num">{index + 1}</span>
           </li>
         {/each}
         <li class="add">
-          <button type="button" class="add-page" aria-label={t("Add a blank page")} title={t("Add a blank page")} onclick={() => { commitDeck(addPage(draft, pageIndex)); pageIndex = pageIndex + 1; selectedId = null; }}>+</button>
+          <button type="button" class="add-page" aria-label={t("Add a blank page")} title={t("Add a blank page")} disabled={draft.pages.length >= MAX_DECK_PAGES} onclick={insertBlank}>+</button>
         </li>
       </ol>
-      {#await import("./ShowBar.svelte") then { default: ShowBar }}
-        <ShowBar deckId={draft.id} pages={draft.pages.length} {pageIndex} onselect={(index) => (pageIndex = index)} onbefore={() => { if (dirty) save(); }} />
-      {/await}
+      {#if liveIndex !== null || previewIndex !== null || session.deckLoop?.deckId === draft.id}
+        {#await import("./ShowBar.svelte") then { default: ShowBar }}
+          <ShowBar deckId={draft.id} pages={draft.pages.length} {pageIndex} onselect={selectPage} onbefore={() => { if (dirty) save(); }} />
+        {/await}
+      {/if}
     </main>
 
+    {#if inspectorOpen}
     <aside class="inspect" aria-label={t("Inspector")}>
+      <button type="button" class="side-close inspect-close" aria-label={t("Close panel")} onclick={toggleInspector}><Icon name="close" size={14} /></button>
       {#if selected && also.length}
         <h3>{t("{n} elements picked", { n: pickedIds.length })}</h3>
         <div class="stack">
@@ -616,6 +688,7 @@
         <p class="note">{t("Click an element to edit it. Double-click text to type. Drag to move, corners to resize.")}</p>
       {/if}
     </aside>
+    {/if}
   </div>
 
   {#if editing}
@@ -653,12 +726,12 @@
 <style>
   .deck-editor { position: fixed; inset: 0; z-index: 35; background: var(--desk, #111); color: var(--ink); display: flex; flex-direction: column; font-family: var(--font-ui); font-size: 13px; }
   header { position: relative; z-index: 5; display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
-  .deck-name { flex: 0 1 360px; height: 36px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--ink); font: 600 18px/1 var(--font-ui); padding: 0 8px; }
+  .deck-name { min-width: 90px; flex: 1 1 280px; height: 36px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--ink); font: 600 18px/1 var(--font-ui); padding: 0 8px; }
   .deck-name:hover, .deck-name:focus { border-color: var(--line); background: var(--field); }
   .history { display: flex; gap: 4px; }
   .history button { width: 34px; height: 34px; border-radius: 8px; border: 1px solid var(--line); background: var(--field); color: var(--ink); font-size: 16px; cursor: pointer; }
   .history button:disabled { opacity: 0.4; cursor: default; }
-  .status { flex: 1; color: var(--muted); font-size: 12px; text-align: right; }
+  .status { flex: none; color: var(--muted); font-size: 12px; text-align: right; }
   .menu-wrap > .designs-btn, .menu-wrap > .show-btn { height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--field); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
   .menu-wrap > .show-btn { border-color: var(--accent); color: var(--accent-text); }
   .menu-wrap > .show-btn:hover, .menu-wrap > .designs-btn:hover { background: color-mix(in srgb, var(--accent) 12%, var(--field)); }
@@ -678,7 +751,8 @@
   .save { height: 36px; padding: 0 16px; border-radius: 8px; border: 0; background: var(--accent); color: var(--on-accent); font-weight: 700; cursor: pointer; }
   /* Nothing to save: plainly off (a dim orange read as a button still waiting to be pressed). */
   .save:disabled { background: var(--field); color: var(--muted); cursor: default; }
-  .close { height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--field); color: var(--ink); cursor: pointer; }
+  .studio-settings { display: grid; place-items: center; width: 36px; flex: none; padding: 0 !important; }
+  .preview-button, .studio-settings, .close { height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--field); color: var(--ink); cursor: pointer; }
   .close.warn { background: #c8102e; border-color: #c8102e; color: #fff; }
   .body { flex: 1; min-height: 0; display: grid; grid-template-columns: 72px minmax(0, 1fr) 300px; }
   .body.panel-open { grid-template-columns: 72px 340px minmax(0, 1fr) 300px; }
@@ -708,15 +782,14 @@
   .num { font-size: 11px; color: var(--muted); }
   .add-page { width: 56px; height: 72px; border-radius: 8px; border: 1px dashed var(--line); background: transparent; color: var(--muted); font-size: 22px; cursor: pointer; margin-bottom: 18px; }
   .add-page:hover { color: var(--ink); border-color: var(--accent); }
-  .strip-bar { display: flex; align-items: center; gap: 14px; flex: none; }
+  .strip-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; flex: none; }
   .page-of { flex: 1; text-align: center; color: var(--muted); font-size: 12px; }
-  .page-actions { display: flex; gap: 6px; }
-  .page-actions button { font-size: 11.5px; min-height: 26px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--line); background: var(--field); color: var(--muted); cursor: pointer; }
+  .page-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .page-actions button { display: inline-flex; align-items: center; font-size: 11.5px; min-height: 26px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--line); background: var(--field); color: var(--muted); cursor: pointer; }
   .page-actions button:disabled { opacity: 0.45; cursor: default; }
-  .divider { width: 1px; align-self: stretch; margin: 4px 2px; background: var(--line); }
-  .toolbar > button.tpl { color: var(--accent-text); }
+  .toolbar .inspector-toggle[aria-expanded="true"] { color: var(--accent-text); }
   .work { display: flex; flex-direction: column; min-height: 0; min-width: 0; padding: 12px 18px 10px; gap: 10px; background: radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--ink) 10%, transparent) 1px, transparent 0) 0 0 / 22px 22px; }
-  .toolbar { align-self: center; display: flex; gap: 6px; padding: 6px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); }
+  .toolbar { align-self: flex-start; display: flex; flex-wrap: wrap; gap: 6px; padding: 6px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); }
   .toolbar > button, .menu-wrap > button { min-height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--ink); cursor: pointer; font-weight: 600; }
   .toolbar > button:hover, .menu-wrap > button:hover { background: var(--field); }
   .menu-wrap { position: relative; }
@@ -742,6 +815,35 @@
   .text-edit button { align-self: flex-end; min-height: 32px; padding: 0 14px; border-radius: 8px; border: 0; background: var(--accent); color: var(--on-accent); font-weight: 600; cursor: pointer; }
   :is(button, input, select, textarea):focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 2px; }
   @media (max-width: 1280px) { .body.panel-open { grid-template-columns: 72px 300px minmax(0, 1fr) 260px; } .body { grid-template-columns: 72px minmax(0, 1fr) 260px; } }
+  .body { position: relative; }
+  .body.inspector-closed { grid-template-columns: 72px minmax(0, 1fr); }
+  .body.panel-open.inspector-closed { grid-template-columns: 72px minmax(230px, 300px) minmax(0, 1fr); }
+  .toolbar > * { flex: none; }
+  .inspect-close { display: none; }
+  @media (max-width: 1050px) {
+    .body, .body.panel-open, .body.panel-open.inspector-closed { grid-template-columns: 72px minmax(0, 1fr); }
+    .side, .inspect { position: absolute; z-index: 4; inset-block: 0; width: min(320px, calc(100% - 72px)); background: var(--panel); box-shadow: 0 6px 22px rgb(0 0 0 / 0.25); }
+    .side { left: 72px; }
+    .inspect { right: 0; }
+    .inspect-close { display: grid; place-items: center; align-self: flex-end; }
+  }
+  @media (max-width: 600px) {
+    header { flex-wrap: wrap; gap: 6px; padding: 8px; }
+    .deck-name { order: -1; flex-basis: 100%; }
+    .status { flex: 1; }
+    .body, .body.panel-open, .body.inspector-closed, .body.panel-open.inspector-closed { grid-template-columns: minmax(0, 1fr); grid-template-rows: 48px minmax(0, 1fr); }
+    .rail { flex-direction: row; padding: 2px 6px; overflow: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+    .rail button { display: flex; align-items: center; gap: 5px; padding: 4px 8px; }
+    .rail button svg { width: 16px; height: 16px; }
+    .side, .inspect { top: 48px; width: min(320px, 100%); }
+    .side { left: 0; }
+    .work { padding: 8px; gap: 6px; }
+    .toolbar { gap: 0; padding: 2px; }
+    .toolbar > button, .toolbar .menu-wrap > button { padding: 0 7px; }
+    .zoom input { width: 80px; }
+    .page { width: 82px; }
+    .add-page { height: 42px; }
+  }
   .align-together { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
   .align-together button { height: 28px; border: 1px solid var(--line); border-radius: 7px; background: transparent; color: var(--ink); font: inherit; font-size: 12px; cursor: pointer; }
   .align-together button:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
