@@ -1,13 +1,12 @@
 import { api } from "../db/api";
-import { gameRequest, parseGame, type GameAudience, type GameLevel, type GameSource } from "../ai/games";
+import { gameRequest, parseGame, type GameDraftInput } from "../ai/games";
 import { parseSlides, slidesRequest, type SlideSource } from "../ai/slides";
-import { findSongRequest, hymnRequest, parseHymn, parseSongMatches, parseSongSuggestions, songsToSuggestFrom, suggestSongsRequest, wordsAreFree, type SongMatch } from "../ai/songs";
+import { findSongRequest, parseSongMatches, parseSongSuggestions, songsToSuggestFrom, suggestSongsRequest, type SongMatch } from "../ai/songs";
 import { aiFeatureOn, aiReady, modelsRequest, parseModels, parseSummary, replyText, summaryRequest, type AiFeature, type AiRequest, type AiSettings, type SermonSummary } from "../ai/summarize";
 import { parseHeardVerses, versesRequest, VERSE_ASK_GAP_SECONDS, type HeardVerse } from "../ai/verses";
 import { liveNotesRequest, parseLiveNotes } from "../ai/live-notes";
 import { deckFromOutline, type SlideDeck } from "../domain/decks";
 import type { Game } from "../domain/games";
-import { parseLyrics, sanitizeSong } from "../domain/song";
 import type { Sermon, Song } from "../domain/types";
 import { currentLanguage, t, tn } from "../i18n/core";
 
@@ -114,19 +113,7 @@ export class AiAssistant {
   findSongs = async (query: string): Promise<SongMatch[]> => {
     const settings = this.settingsFor("songLookup");
     if (!query.trim()) throw new Error(t("Type a title, a line you remember, or what the song is about."));
-    const songs = parseSongMatches(replyText(settings.provider, await this.post(findSongRequest(settings, query))));
-    if (!songs.length) throw new Error(t("The AI found no song for that. Try other words."));
-    return songs;
-  };
-
-  /** A public-domain hymn's words, as a new song to check and save. Never for copyrighted songs. */
-  hymn = async (match: SongMatch, folder: string): Promise<Song> => {
-    const settings = this.settingsFor("songLookup");
-    if (!wordsAreFree(match)) throw new Error(t("These words are under copyright. Get the song from SongSelect."));
-    const words = parseHymn(replyText(settings.provider, await this.post(hymnRequest(settings, match))));
-    const parsed = parseLyrics(words);
-    if (!parsed.sections.length) throw new Error(t("The AI answer was not in the expected shape. Try again."));
-    return sanitizeSong({ id: crypto.randomUUID(), title: match.title, author: match.authors, sections: parsed.sections, folder, ...(match.ccli ? { ccli: match.ccli } : {}) });
+    return parseSongMatches(replyText(settings.provider, await this.post(findSongRequest(settings, query.trim()))));
   };
 
   /** Songs for a sermon: picks from the church's own library first, then a few it could add. */
@@ -146,10 +133,13 @@ export class AiAssistant {
     return notes;
   };
 
-  /** A quiz written by the AI, not saved: the operator checks every question in the editor first. */
-  makeGame = async (input: { source: GameSource; title: string; text: string; count: number; level: GameLevel; audience: GameAudience }): Promise<Game> => {
+  /** A quiz or poll to check in the editor before saving. */
+  makeGame = async (input: GameDraftInput): Promise<Game> => {
     const settings = this.settingsFor("games");
-    if (!input.text.trim()) throw new Error(input.source === "topic" ? t("Type a topic first.") : input.source === "passage" ? t("Type a Bible passage first.") : input.source === "reading" ? t("Paste the summary of what was read first.") : input.source === "text" ? t("Paste some text first.") : t("This sermon has no notes yet. Add notes or a summary first."));
+    const hasMaterial = !!input.text.trim() || !!input.lessons?.some((lesson) => lesson.text.trim());
+    if (input.source === "topic" ? !input.brief?.trim() && !hasMaterial : !hasMaterial) {
+      throw new Error(input.source === "sessions" ? t("Choose teaching sessions with notes or paste the key lessons below.") : input.source === "topic" ? t("Describe the activity first.") : input.source === "passage" ? t("Type a Bible passage first.") : input.source === "reading" ? t("Paste the summary of what was read first.") : t("Paste some text first."));
+    }
     return parseGame(replyText(settings.provider, await this.post(gameRequest(settings, { ...input, language: currentLanguage() }))), input);
   };
 }

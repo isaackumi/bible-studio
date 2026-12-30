@@ -19,6 +19,7 @@ afterEach(async () => {
   await wifiDisplay.stop();
   sharedTv.leave();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 it("starts the paired PC's feed with the staged Program before requesting the TV", async () => {
@@ -33,7 +34,7 @@ it("starts the paired PC's feed with the staged Program before requesting the TV
   let stagedFrame = "";
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "publish_program" && holdLocalOutput) await localPublished;
-    if (command === "start_remote_lan") return { listening: true, url: address };
+    if (command === "start_remote_lan" || command === "remote_lan_status") return { listening: true, url: address };
     if (command === "lan_screen" && args && "frame" in args && args.frame) {
       stagedFrame = String(args.frame);
       await frameWritten;
@@ -72,4 +73,46 @@ it("starts the paired PC's feed with the staged Program before requesting the TV
   expect(take).toHaveBeenCalledOnce();
   expect(sharedTv.requested).toBe(pending.id);
   expect(sharedTv.live?.id).toBe(live.id);
+});
+
+it("refreshes both bookmarks after a Wi-Fi address changes and retries failed registration", async () => {
+  vi.useFakeTimers();
+  const storage = new Map<string, string>([["cs-tv-link", JSON.stringify({ code: "ABCDEF", secret: "fixture" })]]);
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+  });
+  let address = "http://192.168.1.44:17891/?lan=1";
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "start_remote_lan" || command === "remote_lan_status") return { listening: true, url: address };
+  });
+  const registered = () => Response.json({ code: "ABCDEF", secret: "fixture" });
+  const register = vi.fn((_body: object) => registered())
+    .mockImplementationOnce(registered)
+    .mockImplementationOnce(() => Response.json({ error: "Offline" }, { status: 503 }));
+  const readdress = vi.fn((body: { invite: string; id: string; url: string }) => Response.json({ live: { id: body.id, name: "Desk", url: body.url } }));
+  vi.stubGlobal("fetch", vi.fn((url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    if (url.endsWith("/v1/tv")) return register(body);
+    if (url.endsWith("/address")) return readdress(body);
+    if (url.endsWith("/v1/shared-tv")) return Response.json({
+      code: "0000000A", invite: "pairing-fixture", url: "https://example.test/shared-tv/0000000A",
+      live: { id: "our-source", name: "Desk", url: address },
+    });
+    return Response.json({ error: "Unexpected route" }, { status: 404 });
+  }));
+
+  await sharedTv.create("Desk");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(register).toHaveBeenCalledWith({ code: "ABCDEF", secret: "fixture", url: address });
+  expect(readdress).not.toHaveBeenCalled();
+  address = "http://192.168.1.45:17891/?lan=1";
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(wifiDisplay.url).toBe(address);
+  expect(readdress).toHaveBeenCalledExactlyOnceWith({ invite: "pairing-fixture", id: "our-source", url: address });
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(register).toHaveBeenCalledTimes(3);
+  expect(register).toHaveBeenLastCalledWith({ code: "ABCDEF", secret: "fixture", url: address });
+  expect(readdress).toHaveBeenCalledOnce();
 });

@@ -1,160 +1,188 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import { session } from "../../app/session.svelte";
-  import { songSelectUrl, wordsAreFree, type SongMatch } from "../../ai/songs";
-  import { aiReady } from "../../ai/summarize";
+  import { librarySongForMatch, songSelectUrl, type SongMatch } from "../../ai/songs";
+  import { searchSongHits } from "../../domain/song-search";
   import type { Song } from "../../domain/types";
-  import { t } from "../../i18n/core";
+  import { t, tn } from "../../i18n/core";
   import { openExternal } from "../../platform/runtime";
   import DeskDialog from "../sources/DeskDialog.svelte";
   import Icon from "../Icon.svelte";
+  import AddToService from "./AddToService.svelte";
 
-  // Look up a song with AI: a title, a line remembered or what the song is about, and the AI names
-  // the songs it may be. Old hymns in the public domain can have their words written out (to check
-  // and save); every other song comes from SongSelect under the church's CCLI license, as a file.
   let {
-    query: asked = "",
-    onclose,
-    folder = "",
-    onwords,
-    onopen,
-    onimport,
+    query: initial = "", onclose, onopen, onprepare, onweb, returnTo,
   }: {
-    /** Look this up straight away (a song suggested for a sermon). */
     query?: string;
     onclose: () => void;
-    /** The library folder new songs go into. */
-    folder?: string;
-    /** A hymn's words, as a new song to check and save. */
-    onwords: (song: Song) => void;
-    /** A song the church already has. */
-    onopen: (song: Song) => void;
-    /** Import a file downloaded from SongSelect. */
-    onimport: () => void;
+    onopen: (song: Song) => boolean;
+    onprepare: (match: SongMatch) => boolean;
+    onweb: (query: string) => void;
+    returnTo: () => HTMLElement | undefined;
   } = $props();
 
-  let query = $state(untrack(() => asked));
+  let query = $state(untrack(() => initial.trim().slice(0, 500)));
+  let searched = $state("");
   let busy = $state(false);
   let error = $state("");
-  let matches = $state<SongMatch[] | null>(null);
-  /** The song whose words are being written. */
-  let writing = $state<string | null>(null);
-  const ready = $derived(aiReady(session.workspace.ai));
+  let draftWarning = $state(false);
+  let linkFailed = $state(false);
+  let matches = $state<SongMatch[]>([]);
+  const enabled = $derived(session.aiOn("songLookup"));
+  const ready = $derived(session.aiReady && enabled);
 
-  const key = (title: string) => title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-  function owned(match: SongMatch): Song | undefined {
-    return session.songs.find((song) => (match.ccli && song.ccli === match.ccli) || key(song.title) === key(match.title));
-  }
+  const results = $derived.by(() => {
+    const saved = new Map<string, { song: Song; line?: string; overview?: string }>();
+    const suggestions: SongMatch[] = [];
+    const songs = session.songs;
+    if (searched) {
+      const exact = songs.find((song) => song.ccli && song.ccli === searched);
+      if (exact) saved.set(exact.id, { song: exact });
+      const byId = new Map(songs.map((song) => [song.id, song]));
+      for (const hit of searchSongHits(songs, searched, 40)) {
+        const song = byId.get(hit.songId);
+        if (song && !saved.has(song.id)) saved.set(song.id, { song, line: hit.snippet });
+        if (saved.size >= 4) break;
+      }
+    }
+    for (const match of matches) {
+      const song = librarySongForMatch(songs, match);
+      if (!song) suggestions.push(match);
+      else saved.set(song.id, { song, line: saved.get(song.id)?.line, overview: match.overview });
+    }
+    return { saved: [...saved.values()], suggestions };
+  });
 
   async function find() {
-    busy = true;
+    const terms = query.trim();
+    if (!terms || busy) return;
+    searched = terms;
+    matches = [];
     error = "";
+    draftWarning = false;
+    linkFailed = false;
+    if (!ready) return;
+    busy = true;
     try {
-      matches = await session.findSongsWithAi(query);
+      matches = await session.findSongsWithAi(terms);
     } catch (problem) {
       error = problem instanceof Error ? problem.message : String(problem);
-      matches = null;
     } finally {
       busy = false;
     }
   }
 
   onMount(() => {
-    if (query.trim() && ready) void find();
+    if (query) void find();
   });
 
-  async function words(match: SongMatch) {
-    writing = match.title;
-    error = "";
+  function openResult(open: () => boolean) {
+    draftWarning = !open();
+    if (!draftWarning) onclose();
+  }
+
+  async function openSongSelect(match: SongMatch) {
+    linkFailed = false;
     try {
-      onwords(await session.hymnWithAi(match, folder));
-      onclose();
-    } catch (problem) {
-      error = problem instanceof Error ? problem.message : String(problem);
-    } finally {
-      writing = null;
+      await openExternal(songSelectUrl(match));
+    } catch {
+      linkFailed = true;
     }
   }
 </script>
 
-<DeskDialog title={t("Look up a song with AI")} wide {onclose}>
-  {#if !ready}
-    <div class="setup">
-      <Icon name="sparkles" size={22} />
-      <p>{t("Songs are looked up by your own AI: Claude, ChatGPT, Gemini, or an AI on this computer. Set it up once.")}</p>
-      <button type="button" class="primary" onclick={() => { session.openSettings("ai"); onclose(); }}>{t("Set up the AI assistant")}</button>
-    </div>
-  {:else}
-    <form class="ask" onsubmit={(event) => { event.preventDefault(); void find(); }}>
-      <!-- svelte-ignore a11y_autofocus -->
-      <input autofocus aria-label={t("Song to look up")} placeholder={t("A title, a line you remember, or what the song is about")} bind:value={query} />
-      <button type="submit" class="primary" disabled={busy || !query.trim()}><Icon name="sparkles" size={14} /> {busy ? t("Looking…") : t("Look up")}</button>
-    </form>
-    {#if error}<p class="error" role="alert">{error}</p>{/if}
-    {#if matches}
+<DeskDialog title={t("AI song search")} wide {onclose} {returnTo}>
+  <form class="ask" onsubmit={(event) => { event.preventDefault(); void find(); }}>
+    <!-- svelte-ignore a11y_autofocus -->
+    <input type="search" autofocus aria-label={t("Song to look up")} placeholder={t("A title, a line you remember, or what the song is about")} maxlength="500" bind:value={query} />
+    <button type="submit" class="desk-btn primary" disabled={busy || !query.trim()}><Icon name="search" size={15} /> {t("Search")}</button>
+  </form>
+
+  {#if searched}
+    <p class="search-status" role="status">{busy ? t("Searching for “{query}”…", { query: searched }) : t("Results for “{query}”", { query: searched })}</p>
+  {/if}
+  {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if draftWarning}<p class="error" role="alert">{t("Your current song has unsaved edits. Choose a result again to discard them.")}</p>{/if}
+  {#if linkFailed}<p class="error" role="alert">{t("Could not open the browser.")}</p>{/if}
+
+  {#if results.saved.length}
+    <section class="group" aria-label={t("In your library")}>
+      <h3>{t("In your library")}</h3>
       <ul class="matches">
-        {#each matches as match (match.title + match.authors)}
-          {@const mine = owned(match)}
-          {@const free = wordsAreFree(match)}
+        {#each results.saved as { song, line, overview } (song.id)}
           <li>
             <div class="what">
-              <strong>{match.title}</strong>
-              <span class="by">{[match.authors, match.year ? String(match.year) : ""].filter(Boolean).join(" · ")}</span>
-              {#if match.firstLine}<span class="line">“{match.firstLine}”</span>{/if}
-              <span class="tags">
-                {#if mine}<span class="tag have">{t("In your library")}</span>{/if}
-                {#if free}<span class="tag free">{t("Public domain")}</span>{:else}<span class="tag">{match.ccli ? t("CCLI {number}", { number: match.ccli }) : t("Under copyright")}</span>{/if}
-              </span>
+              <h4>{song.title || t("Untitled song")}</h4>
+              <p class="by">{[song.author, tn(song.sections.length, "{n} part", "{n} parts"), song.folder, song.ccli && t("CCLI {number}", { number: song.ccli })].filter(Boolean).join(" · ")}</p>
+              {#if overview || line}<p class="overview">{overview || `“${line}”`}</p>{/if}
             </div>
             <div class="acts">
-              {#if mine}
-                <button type="button" class="btn" onclick={() => { onopen(mine); onclose(); }}>{t("Open")}</button>
-              {:else if free}
-                <button type="button" class="primary" disabled={writing !== null} onclick={() => void words(match)}>{writing === match.title ? t("Writing…") : t("Add the words")}</button>
-              {:else}
-                <button type="button" class="btn" onclick={() => void openExternal(songSelectUrl(match)).catch(() => {})}><Icon name="globe" size={13} /> {t("Open in SongSelect")}</button>
-                <button type="button" class="btn" onclick={() => { onimport(); onclose(); }}>{t("Import the file")}</button>
-              {/if}
+              <button type="button" class="desk-btn" onclick={() => openResult(() => onopen(song))}>{t("Open")}</button>
+              <AddToService item={song.title} className="desk-btn primary" onadd={(sectionId) => { session.addSongToService(song, sectionId); onclose(); }} />
             </div>
           </li>
         {/each}
       </ul>
-      <p class="hint">{t("Old hymns in the public domain: the AI writes the words for you to check. Other songs: download them from SongSelect with your CCLI license, then import the file.")}</p>
-    {:else}
-      <p class="hint">{t("For songs you don't have yet. The AI names the song, its writers and its CCLI number, and can be wrong: check before it goes on screen.")}</p>
-    {/if}
+    </section>
+  {/if}
+
+  {#if results.suggestions.length}
+    <section class="group" aria-label={t("AI matches")}>
+      <h3>{t("AI matches")}</h3>
+      <ul class="matches">
+        {#each results.suggestions as match (match)}
+          {@const credit = [match.authors, match.year || "", match.ccli && t("CCLI {number}", { number: match.ccli })].filter(Boolean).join(" · ")}
+          <li>
+            <div class="what">
+              <h4>{match.title}</h4>
+              {#if credit}<p class="by">{credit}</p>{/if}
+              {#if match.overview}<p class="overview">{match.overview}</p>{/if}
+              {#if match.copyright}<p class="by">{match.copyright}</p>{/if}
+            </div>
+            <div class="acts">
+              <button type="button" class="desk-btn" onclick={() => void openSongSelect(match)}><Icon name="globe" size={14} /> {t("SongSelect")}</button>
+              <button type="button" class="desk-btn primary" onclick={() => openResult(() => onprepare(match))}><Icon name="plus" size={14} /> {t("Add lyrics")}</button>
+            </div>
+          </li>
+        {/each}
+      </ul>
+    </section>
+  {:else if searched && !busy && !error && !results.saved.length}
+    <p class="empty">{t("No songs found. Try a different line, title or CCLI number.")}</p>
+  {/if}
+
+  {#if !ready}
+    <div class="setup">
+      <p>{enabled ? t("Connect an AI assistant to look beyond your song library.") : t("This AI feature is switched off in Settings › AI assistant.")}</p>
+      <button type="button" class="desk-btn" onclick={() => { session.openSettings("ai"); onclose(); }}>{enabled ? t("Set up the AI assistant") : t("Open AI settings")}</button>
+    </div>
   {/if}
 
   {#snippet footer()}
-    <span class="grow"></span>
-    <button type="button" class="btn" onclick={onclose}>{t("Close")}</button>
+    <button type="button" class="desk-btn web" onclick={() => onweb(query.trim())}><Icon name="globe" size={14} /> {t("Find lyrics online")}</button>
+    <button type="button" class="desk-btn" onclick={onclose}>{t("Close")}</button>
   {/snippet}
 </DeskDialog>
 
 <style>
-  .setup { display: grid; gap: 14px; justify-items: start; }
-  .setup :global(svg) { color: var(--accent-text); }
-  .setup p { margin: 0; font-size: 13px; line-height: 1.5; color: var(--muted); max-width: 520px; }
-  .ask { display: flex; gap: 8px; }
-  .ask input { flex: 1; min-width: 0; padding: 9px 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--field); color: var(--ink); font: inherit; font-size: 14px; }
-  .matches { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 8px; }
-  .matches li { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
-  .what { display: grid; gap: 3px; min-width: 0; }
-  .what strong { font-size: 14px; }
-  .by, .line { font-size: 12px; color: var(--muted); }
-  .line { font-style: italic; }
-  .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
-  .tag { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--muted); }
-  .tag.free { background: color-mix(in srgb, var(--presence, #3fb950) 18%, transparent); color: var(--presence, #3fb950); }
-  .tag.have { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent-text); }
-  .acts { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; flex: none; }
-  .hint { margin: 12px 0 0; font-size: 12px; color: var(--muted); line-height: 1.45; }
-  .error { margin: 10px 0 0; font-size: 13px; color: #e5484d; }
-  .grow { flex: 1; }
-  .primary { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; border: 0; border-radius: 8px; background: var(--accent); color: var(--on-accent, #fff); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; white-space: nowrap; }
-  .primary:disabled { opacity: 0.5; }
-  .btn { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); color: var(--ink); font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; white-space: nowrap; }
-  @media (max-width: 560px) {
+  .ask { display: flex; flex-wrap: wrap; gap: 8px; }
+  .ask input { flex: 1 1 235px; min-width: 0; padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--radius-control, 8px); background: var(--field); color: var(--ink); font: inherit; font-size: 14px; }
+  .ask button { min-height: 36px; }
+  .search-status, .empty, .setup p { margin: 0; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
+  .setup { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 0; }
+  .group { display: grid; gap: 7px; }
+  h3 { margin: 0; font-size: 13px; font-weight: 700; }
+  h4 { margin: 0; font-size: 15px; font-weight: 730; }
+  .matches { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; }
+  .matches li { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-panel, 10px); background: var(--field); }
+  .what { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+  .by, .overview { margin: 0; font-size: 12px; line-height: 1.4; }
+  .by { color: var(--muted); }
+  .overview { font-size: 13px; }
+  .acts { display: flex; flex-wrap: wrap; flex: none; gap: 6px; }
+  .error { margin: 0; color: var(--danger-text, var(--danger)); overflow-wrap: anywhere; }
+  .web { margin-right: auto; }
+  @media (max-width: 620px) {
     .matches li { flex-direction: column; align-items: stretch; }
     .acts { justify-content: flex-start; }
   }

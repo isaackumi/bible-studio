@@ -64,3 +64,29 @@ it("keeps the original presenter until the TV confirms the current takeover", as
   expect((await request(`${path}/ready`, { ...viewer, id: d.id })).status).toBe(409);
   expect(await status()).toMatchObject({ live: { name: "PC C" } });
 });
+
+it("updates the bookmarked address and an open receiver without canceling a handoff", async () => {
+  const rooms = memoryRooms();
+  const request = async (path: string, body?: object) => (await handleSharedTv(
+    new Request(origin + path, body ? { method: "POST", body: JSON.stringify(body) } : undefined), rooms, origin,
+  ))!;
+  const setup = await (await request("/v1/shared-tv", source("Desk", 44))).json();
+  const path = `/v1/shared-tv/${setup.code}`;
+  const bookmark = `/shared-tv/${setup.code}`;
+  const viewer = new URL((await request(bookmark)).headers.get("location")!).hash.slice(1);
+  const address = (id: string, host: number, invite = setup.invite) => request(`${path}/address`, { invite, id, url: source("Desk", host).url });
+
+  expect((await address(setup.live.id, 45, "wrong")).status).toBe(403);
+  expect((await address("previous-presenter", 45)).status).toBe(409);
+  expect((await address(setup.live.id, 45)).status).toBe(200);
+  expect((await request(bookmark)).headers.get("location")).toContain("192.168.1.45");
+  expect(await (await request(`${path}/receiver`, { viewer })).json()).toMatchObject({
+    live: { id: setup.live.id, name: "Desk", url: source("Desk", 45).url },
+  });
+
+  const next = await (await request(`${path}/take`, { invite: setup.invite, ...source("Second desk", 22) })).json();
+  expect(await (await address(setup.live.id, 46)).json()).toMatchObject({ pending: { id: next.id } });
+  expect(await (await address(next.id, 23)).json()).toMatchObject({ pending: { id: next.id, url: source("Second desk", 23).url } });
+  expect((await request(`${path}/ready`, { viewer, id: next.id })).status).toBe(200);
+  expect((await address(setup.live.id, 47)).status).toBe(409);
+});

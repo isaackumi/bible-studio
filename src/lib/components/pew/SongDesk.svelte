@@ -7,7 +7,7 @@
   import { wrapWords } from "../../domain/captions";
   import { findItem } from "../../domain/service";
   import { createZip, readZip } from "../../domain/zip";
-  import { arrangePastedLyrics, cleanFolder, filterSongs, moveSongSection, removeSongSection, sectionShort, sectionTone, songCredit, songFolders } from "../../domain/song";
+  import { arrangePastedLyrics, cleanFolder, filterSongs, moveSongSection, parseSongFile, removeSongSection, sectionShort, sectionTone, songCredit, songFolders } from "../../domain/song";
   import { chorusAfterVerses, hasOwnOrder, songOrder, songSlots } from "../../domain/song-order";
   import type { Song, SongSection, SongSectionKind } from "../../domain/types";
   import { buildSongIndex, chooseSung, screenForSung, type SungMatch } from "../../voice/song-detect";
@@ -31,13 +31,14 @@
   import AddToService from "./AddToService.svelte";
   import ToolMenu from "../ToolMenu.svelte";
   import AiSongDialog from "./AiSongDialog.svelte";
+  import type { SongMatch } from "../../ai/songs";
   import LyricLookup from "./LyricLookup.svelte";
   import { t, tn } from "../../i18n/core";
 
   // Song library, arrangement editor and microphone-assisted lyrics for the service.
 
   /** `order`: section ids as sung (repeats allowed); empty means the sections as written. */
-  type Draft = { id: string; title: string; author: string; folder: string; ccli: string; copyright: string; sections: SongSection[]; order: string[]; secondLanguage: string; trackId: string; isNew: boolean };
+  type Draft = { id: string; title: string; author: string; folder: string; ccli: string; copyright: string; sections: SongSection[]; order: string[]; secondLanguage: string; trackId: string; isNew: boolean; fromLookup?: boolean };
 
   /** The song search window. */
   let finderQuery = $state<string | null>(null);
@@ -49,6 +50,8 @@
   let draftStart = "";
   let pasteText = $state("");
   let pasteInput = $state<HTMLTextAreaElement | undefined>();
+  let draftFileInput = $state<HTMLInputElement | undefined>();
+  let savingDraft = $state(false);
   let note = $state("");
   let newFolder = $state<string | null>(null);
   let renaming = $state<string | null>(null);
@@ -59,13 +62,12 @@
   /** Song packs show only when asked for, from the Import menu. */
   let showPacks = $state(false);
   /** Look up a song with AI. Settings › AI assistant can ask for it too. */
-  let aiSongOpen = $state(false);
-  let aiSongQuery = $state("");
+  let aiSongQuery = $state<string | null>(null);
+  let aiSongButton = $state<HTMLButtonElement | undefined>();
   function openAiSong(query = "") {
     finderQuery = null;
     lyricQuery = null;
     aiSongQuery = query;
-    aiSongOpen = true;
   }
 
   $effect(() => {
@@ -331,7 +333,7 @@
   function setFollow(on: boolean) {
     follow = on;
     followPilot = newPilot();
-    if (on && !listening) void session.toggleVoice();
+    if (on && !listening && session.voiceAllowed()) void session.startVoice();
   }
 
   function clearFollowCandidate() {
@@ -352,7 +354,7 @@
       heard = latest.trim() || text;
       if (capturing && final && latest.trim()) captured.push(latest.trim());
       const focus = session.songFocus;
-      const current = liveSongId ?? focus?.songId ?? null;
+      const current = liveSongId ?? selectedId ?? focus?.songId ?? null;
       const matchInLibrary = (phrases: string[]) => preferService(
         serviceIndex.entries.length ? chooseSung(phrases, serviceIndex, current) : null,
         chooseSung(phrases, index, current),
@@ -374,14 +376,14 @@
         : focus?.songId === song.id && focus.sectionId === section.id ? (focus.screen ?? 0) : 0;
       const screen = screenForSung(match.phrase, section.lines, screens, currentScreen);
       detected = { ...match, screen };
-      if (!follow || draft || finderQuery !== null || lyricQuery !== null || aiSongOpen || session.settingsOpen || session.autopilot.on || !session.entitled("song-detection")) {
+      if (!follow || draft || finderQuery !== null || lyricQuery !== null || aiSongQuery !== null || session.settingsOpen || session.autopilot.on || !session.entitled("song-detection")) {
         clearFollowCandidate();
         return;
       }
       if (clickLive && liveSongId) {
         if (liveSongId === song.id) {
           const key = screens.length > 1 ? `${base}#${screen}` : base;
-          followLive(song, section.id, screen, key, final && match.phrase === latest && match.hits >= 4);
+          followLive(song, section.id, screen, key, final && match.phrase === latest && match.hits >= 2);
         } else clearFollowCandidate();
         return;
       }
@@ -429,9 +431,11 @@
     return false;
   }
 
-  function pick(song: Song) {
-    if (!leaveDraft()) return;
+  function pick(song: Song): boolean {
+    if (!leaveDraft()) return false;
     selectedId = song.id;
+    note = "";
+    return true;
   }
 
   /** Option-click (Alt-click) puts a part on Preview only, even when its song is on the screen. */
@@ -673,13 +677,17 @@
     note = t("Check the captured words and section labels, then add a title and save.");
   }
 
-  /** A hymn the AI wrote out: a new song in the editor, saved only when the operator says so. */
-  function editWritten(song: Song) {
-    if (!leaveDraft()) return;
-    edit(song);
-    if (draft) draft.isNew = true;
-    draftStart = "";
-    note = t("The AI wrote these words. Check every line before they go on screen, then Save.");
+  function prepareMatch(match: SongMatch): boolean {
+    if (!newSong() || !draft) return false;
+    draft.title = match.title;
+    draft.author = match.authors;
+    draft.ccli = match.ccli;
+    draft.copyright = match.copyright;
+    draft.fromLookup = true;
+    draftStart = JSON.stringify(asSong(draft));
+    note = "";
+    void tick().then(() => pasteInput?.focus());
+    return true;
   }
 
   function edit(song: Song) {
@@ -702,6 +710,7 @@
 
   /** Leave the editor. With unsaved changes, the first try only warns; the second discards them. */
   function leaveDraft(): boolean {
+    if (savingDraft) return false;
     if (!draft) return true;
     if ((pasteText.trim() || JSON.stringify(asSong(draft)) !== draftStart) && !arm("discard-draft")) {
       note = t("This song has unsaved changes. Click again to discard them, or press Save.");
@@ -733,15 +742,40 @@
       note = t("No lyrics found. Paste lines of a song, with a blank line between sections.");
       return;
     }
+    applyLyrics(parsed);
+  }
+
+  function applyLyrics(parsed: ReturnType<typeof parseSongFile>) {
+    if (!draft) return;
     draft.sections = parsed.sections;
     draft.order = parsed.order ? [...parsed.order] : [];
-    if (!draft.title.trim() && parsed.title) draft.title = parsed.title;
-    if (!draft.author.trim() && parsed.author) draft.author = parsed.author;
-    if (!draft.ccli.trim() && parsed.ccli) draft.ccli = parsed.ccli;
-    if (!draft.copyright.trim() && parsed.copyright) draft.copyright = parsed.copyright;
+    if (parsed.title && (!draft.title.trim() || draft.fromLookup)) draft.title = parsed.title;
+    if (parsed.author && (!draft.author.trim() || draft.fromLookup)) draft.author = parsed.author;
+    if (parsed.ccli && (!draft.ccli.trim() || draft.fromLookup)) draft.ccli = parsed.ccli;
+    if (parsed.copyright && (!draft.copyright.trim() || draft.fromLookup)) draft.copyright = parsed.copyright;
     if (!draft.secondLanguage.trim() && parsed.secondLanguage) draft.secondLanguage = parsed.secondLanguage;
     pasteText = "";
     note = t("Check the sections and running order before you save.");
+  }
+
+  async function readDraftLyrics(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = "";
+    const editing = draft;
+    if (!file || !editing) return;
+    if (file.size > 512 * 1024) {
+      note = t("Choose a lyric file under 512 KB.");
+      return;
+    }
+    try {
+      const parsed = parseSongFile(file.name, await file.text(), undefined, { arrange: true, title: editing.title });
+      if (draft !== editing || savingDraft) return;
+      if (parsed.sections.length) applyLyrics(parsed);
+      else note = t("No lyrics found in this file.");
+    } catch {
+      if (draft === editing) note = t("Could not read the lyric file.");
+    }
   }
 
   // The order the song is sung in. Editing starts from the order shown (the sections as written
@@ -799,17 +833,31 @@
     draft.sections = [...draft.sections, { id: crypto.randomUUID(), kind, label, lines: [""] }];
   }
 
-  async function saveDraft() {
-    if (!draft) return;
-    const song = asSong({ ...draft, sections: draft.sections.map((section) => ({ ...section, lines: section.lines.filter((line, i, all) => line.trim() || i < all.length - 1) })) });
-    if (!(await session.saveSong(song))) {
-      note = session.message;
-      return;
+  const lookupReady = $derived(!!draft?.title.trim() && draft.sections.length > 0 && draft.sections.every((section) => section.lines.some((line) => line.trim())) && !pasteText.trim());
+
+  async function saveDraft(addToService = false) {
+    if (!draft || savingDraft || (draft.fromLookup && !lookupReady)) return;
+    savingDraft = true;
+    try {
+      const song = asSong({ ...draft, sections: draft.sections.map((section) => ({ ...section, lines: section.lines.filter((line, i, all) => line.trim() || i < all.length - 1) })) });
+      if (!(await session.saveSong(song))) {
+        note = session.message;
+        return;
+      }
+      if (cleanFolder(song.folder)) session.createSongFolder(song.folder ?? "");
+      note = `${song.title.trim()} saved.`;
+      selectedId = song.id;
+      draft = null;
+      if (addToService) {
+        const part = await session.pickServicePart(song.title);
+        const saved = session.songs.find((entry) => entry.id === song.id);
+        if (part && saved) session.addSongToService(saved, part);
+      }
+    } catch (error) {
+      note = error instanceof Error ? error.message : String(error);
+    } finally {
+      savingDraft = false;
     }
-    if (cleanFolder(song.folder)) session.createSongFolder(song.folder ?? "");
-    note = `${song.title.trim()} saved.`;
-    selectedId = song.id;
-    draft = null;
   }
 
   async function deleteSelected(song: Song) {
@@ -820,8 +868,15 @@
   }
 </script>
 
-{#if aiSongOpen}
-  <AiSongDialog query={aiSongQuery} folder={targetFolder} onclose={() => { aiSongOpen = false; aiSongQuery = ""; }} onwords={editWritten} onopen={(song) => { if (leaveDraft()) selectedId = song.id; }} onimport={() => fileInput?.click()} />
+{#if aiSongQuery !== null}
+  <AiSongDialog
+    query={aiSongQuery}
+    returnTo={() => aiSongButton}
+    onclose={() => (aiSongQuery = null)}
+    onopen={pick}
+    onprepare={prepareMatch}
+    onweb={(query) => { aiSongQuery = null; lyricQuery = query; }}
+  />
 {/if}
 {#if lyricQuery !== null}
   <LyricLookup
@@ -830,7 +885,7 @@
     onclose={() => (lyricQuery = null)}
     onpaste={pasteNewLyrics}
     onimport={() => { lyricQuery = null; fileInput?.click(); }}
-    onai={session.aiOn("songLookup") ? openAiSong : undefined}
+    onai={openAiSong}
   />
 {/if}
 
@@ -843,11 +898,6 @@
       <ToolMenu label={t("Import songs")} tip={t("Add songs from files")} className="desk-btn" align="left">
         {#snippet trigger()}<Icon name="download" size={14} /> {t("Import")}{/snippet}
         {#snippet children(close)}
-          {#if session.aiOn("songLookup")}
-            <button type="button" role="menuitem" onclick={() => { openAiSong(); close(); }}><Icon name="sparkles" size={16} /> {t("Look up a song with AI…")}</button>
-            <p class="menu-note">{t("Songs you don't have yet: words for old hymns, SongSelect for the rest.")}</p>
-            <div class="menu-sep"></div>
-          {/if}
           <button type="button" role="menuitem" onclick={() => { fileInput?.click(); close(); }}><Icon name="files" size={16} /> {t("Lyric files…")}</button>
           <p class="menu-note">{t("Plain text, ChordPro, SongSelect, OpenLyrics (.xml, .zip) from OpenLP and FreeShow, or ProPresenter (.pro, .pro6, .proBundle).")}</p>
           <button type="button" role="menuitem" onclick={() => { dirInput?.click(); close(); }}><Icon name="folder" size={16} /> {t("A whole folder…")}</button>
@@ -866,9 +916,14 @@
     <button type="button" class="find-song" onclick={() => (finderQuery = "")}>
       <Icon name="search" size={15} /><span>{t("Find a song")}</span><kbd>/</kbd>
     </button>
-    <button type="button" class="find-song online" bind:this={lyricLookupButton} onclick={() => (lyricQuery = "")}>
-      <Icon name="globe" size={15} /><span>{t("Find lyrics online")}</span>
-    </button>
+    <div class="find-tools">
+      <button type="button" class="find-song online" bind:this={aiSongButton} onclick={() => openAiSong()}>
+        <Icon name="sparkles" size={15} /><span>{t("AI song search")}</span>
+      </button>
+      <button type="button" class="find-song online" bind:this={lyricLookupButton} onclick={() => (lyricQuery = "")}>
+        <Icon name="globe" size={15} /><span>{t("Find lyrics online")}</span>
+      </button>
+    </div>
 
     <button type="button" class="fold-head" aria-expanded={foldersOpen} onclick={toggleFolders}>
       <Icon name={foldersOpen ? "chevron-down" : "chevron-right"} size={13} /><span>{t("Lists and folders")}</span>
@@ -1037,11 +1092,14 @@
     {#if draft}
       <form class="editor" onsubmit={(event) => { event.preventDefault(); void saveDraft(); }}>
         <div class="editor-head">
-          <h2>{draft.isNew ? t("New song") : t("Edit song")}</h2>
+          <h2>{draft.fromLookup ? t("Add lyrics") : draft.isNew ? t("New song") : t("Edit song")}</h2>
           <div class="row-actions">
-            <button type="button" class="desk-btn" onclick={() => draft && startPreview(asSong(draft))}>{t("Preview")}</button>
-            <button type="button" class="desk-btn ghost" onclick={() => leaveDraft()}>{armed === "discard-draft" ? t("Discard changes") : t("Cancel")}</button>
-            <button type="submit" class="desk-btn primary">{t("Save")}</button>
+            <button type="button" class="desk-btn" disabled={draft.fromLookup && !lookupReady} onclick={() => draft && startPreview(asSong(draft))}>{t("Preview")}</button>
+            <button type="button" class="desk-btn ghost" disabled={savingDraft} onclick={() => leaveDraft()}>{armed === "discard-draft" ? t("Discard changes") : t("Cancel")}</button>
+            <button type="submit" class="desk-btn" class:primary={!draft.fromLookup} disabled={savingDraft || (draft.fromLookup && !lookupReady)}>{t("Save")}</button>
+            {#if draft.fromLookup}
+              <button type="button" class="desk-btn primary" disabled={savingDraft || !lookupReady} onclick={() => void saveDraft(true)}>{t("Save & add to service")}</button>
+            {/if}
           </div>
         </div>
         <div class="fields">
@@ -1061,6 +1119,7 @@
         </div>
         <details class="paste" open={draft.isNew}>
           <summary>{t("Paste the whole song")}</summary>
+          {#if draft.fromLookup}<p class="paste-help">{t("Paste or import your lyrics, then review the song's sections and order.")}</p>{/if}
           <textarea
             bind:this={pasteInput}
             aria-label={t("Paste lyrics")}
@@ -1068,7 +1127,13 @@
             placeholder={t("Blank lines split sections. “Verse 1”, “[Chorus]”, “Bridge:” name them. ChordPro and SongSelect lyrics (with their CCLI footer) work too.")}
             bind:value={pasteText}
           ></textarea>
-          <button type="button" class="desk-btn" disabled={!pasteText.trim()} onclick={applyPaste}>{t("Arrange lyrics")}</button>
+          <div class="row-actions">
+            <button type="button" class="desk-btn" disabled={!pasteText.trim() || savingDraft} onclick={applyPaste}>{t("Arrange lyrics")}</button>
+            {#if draft.fromLookup}
+              <input bind:this={draftFileInput} type="file" accept=".txt,.cho,.chordpro,.chopro,.crd,.pro,.md,.usr,.xml,text/plain" hidden onchange={readDraftLyrics} />
+              <button type="button" class="desk-btn" disabled={savingDraft} onclick={() => draftFileInput?.click()}><Icon name="files" size={14} /> {t("Import the file")}</button>
+            {/if}
+          </div>
         </details>
         <div class="order-edit" aria-label={t("Order the song is sung in")}>
           <div class="order-head">
@@ -1340,7 +1405,7 @@
       onclose={() => (finderQuery = null)}
       onopen={(id) => { if (leaveDraft()) selectedId = id; }}
       onlookup={(query) => { finderQuery = null; lyricQuery = query; }}
-      onai={session.aiOn("songLookup") ? openAiSong : undefined}
+      onai={openAiSong}
     />
   {/if}
 
@@ -1399,7 +1464,10 @@
         </span>
         <input type="checkbox" class="switch" role="switch" checked={follow} onchange={(event) => { if (event.currentTarget.checked && !session.requireFeature("song-detection")) { event.currentTarget.checked = false; return; } setFollow(event.currentTarget.checked); }} />
       </label>
+      {#if heard && !detected}<p class="lc-lede">{t("No saved lyrics match the words heard yet.")}</p>{/if}
       {#if session.voice.status !== "idle" && session.voice.error}<VoiceStatus compact />{/if}
+      {#if session.micAlert?.kind === "silent"}<p class="lc-lede" role="status">{session.micAlert.message}</p>{/if}
+      <button type="button" class="desk-btn ghost lc-type" onclick={() => session.openSettings("audio")}>{t("Choose microphone")}</button>
     </section>
   </aside>
 </section>
@@ -1677,6 +1745,7 @@
   .credit { margin: 6px 0 0; font-size: 11px; color: var(--muted); }
   .paste { display: flex; flex-direction: column; gap: 8px; }
   .paste summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+  .paste-help { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
   .paste textarea { width: 100%; margin: 8px 0; }
   .edit-section { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-control, 8px); }
   .edit-section-head::before { content: ""; align-self: center; flex: none; width: 8px; height: 8px; margin: 0 2px 0 4px; border-radius: 50%; background: var(--tone, var(--muted)); order: 1; }
@@ -1722,7 +1791,8 @@
   /* Find a song */
   .find-song { display: flex; align-items: center; gap: 8px; height: 36px; margin: 0 14px 10px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--radius-control, 8px); background: var(--field); color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; flex: none; }
   .find-song:hover { color: var(--ink); border-color: color-mix(in srgb, var(--ink) 28%, var(--line)); }
-  .find-song.online { border-color: transparent; background: transparent; height: 30px; margin-top: -6px; }
+  .find-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: -5px 14px 8px; }
+  .find-song.online { border-color: transparent; background: transparent; height: 32px; margin: 0; padding: 0 6px; font-size: 12px; }
   .find-song.online:hover { background: var(--field); }
   .find-song span { flex: 1; text-align: left; }
   .find-song kbd { padding: 0 6px; border: 1px solid var(--line); border-radius: 4px; font: inherit; font-size: 11px; }

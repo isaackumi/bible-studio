@@ -233,21 +233,21 @@ export const TOURS: Record<TourId, { name: string; steps: TourStep[] }> = {
     ],
   },
   audience: {
-    name: msg("Audience & phones"),
+    name: msg("Games & polls"),
     steps: [
       {
         title: msg("Phones in the room"),
-        body: msg("Open Audience and a room starts: people scan a code to ask questions, play quizzes, answer polls or be picked. Nothing reaches the screen until you put it there."),
+        body: msg("Open Games & polls from the desk toolbar. Start a room when you're ready for people to join on their phones."),
       },
       {
         target: ['[data-tour="aud-join"]'],
         title: msg("Scan to join"),
-        body: msg("The QR code and the six-letter code go on the screen with Show join. Anyone with a phone is in: no app, no sign-in."),
+        body: msg("Send the join code to Preview, then go live so people can scan it."),
       },
       {
         target: ['[data-tour="aud-tabs"]'],
-        title: msg("Three things to do"),
-        body: msg("Questions from the room, quizzes and polls, and picking someone at random. Each tab is its own panel."),
+        title: msg("Activities"),
+        body: msg("Run games and polls, take questions, receive private prayer requests or pick someone at random."),
       },
       {
         target: ['[data-tour="aud-questions"]'],
@@ -461,7 +461,7 @@ export const TOUR_GROUPS: { name: string; tours: TourId[] }[] = [
   { name: msg("Presenter Desk"), tours: ["scriptures", "songs", "sermon", "service"] },
   { name: msg("Production Desk"), tours: ["production"] },
   { name: msg("Conductor Desk"), tours: ["conductor"] },
-  { name: msg("Audience & phones"), tours: ["audience"] },
+  { name: msg("Games & polls"), tours: ["audience"] },
   { name: msg("Design & pictures"), tours: ["design", "pictures"] },
   { name: msg("Sound & voice"), tours: ["sound"] },
 ];

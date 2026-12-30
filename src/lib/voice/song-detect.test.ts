@@ -36,6 +36,13 @@ describe("song detection", () => {
     expect(matchSung("", buildSongIndex([]))).toBeNull();
   });
 
+  it("follows an exact two-word line within the chosen song without guessing a song", () => {
+    expect(matchSung("fears relieved", index)).toBeNull();
+    expect(matchSung("fears relieved", index, "amazing")).toMatchObject({ sectionId: "v2", hits: 2 });
+    expect(matchSung("relieved fears", index, "amazing")).toBeNull();
+    expect(matchSung("fears relieved", index, "how-great")).toBeNull();
+  });
+
   it("follows the song on screen when a line fits two songs equally", () => {
     const copy: Song = { ...amazing, id: "amazing-2", title: "Amazing Grace (My Chains)" };
     const both = buildSongIndex([amazing, copy]);

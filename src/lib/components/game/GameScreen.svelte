@@ -1,18 +1,15 @@
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
   import { CHOICE_PATHS, CHOICE_STYLES, ordinal, playerColor, say, sayCount, type GamePlayer, type GameScreenData } from "../../domain/game-screen";
-  import { GameSound, sanitizeMusicStyle } from "../../game/sounds";
+  import { pickTimeline } from "../../domain/picker";
   import QrView from "../QrView.svelte";
 
   // The game show on the screen. Each stage has its own moves: names pop into the lobby, the clock
   // runs down over the colour tiles, answers grow into bars, players slide up the leaderboard as
-  // their scores roll, and the top three rise on the podium. Only the audience screen makes sound.
-  let { data, audio = false }: { data: GameScreenData; audio?: boolean } = $props();
+  // their scores roll, and the top three rise on the podium.
+  let { data }: { data: GameScreenData } = $props();
 
   const still = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-  // Whether this screen makes sound is fixed for its life (the audience window, never a monitor).
-  const sound = untrack(() => audio) && typeof window !== "undefined" ? new GameSound() : null;
-  onDestroy(() => sound?.close());
 
   // --- The clock ------------------------------------------------------------------------------
   // Ticks only while a question is up: the other stages have nothing timed, so nothing to redraw.
@@ -28,80 +25,6 @@
   const readLeft = $derived(reading && data.opensAt ? Math.max(1, Math.ceil((data.opensAt - now) / 1000)) : 0);
   const left = $derived(data.stage === "question" && !reading && data.endsAt ? Math.max(0, Math.ceil((data.endsAt - now) / 1000)) : null);
   const ringShare = $derived(data.endsAt && data.seconds ? Math.max(0, Math.min(1, (data.endsAt - now) / (data.seconds * 1000))) : 1);
-
-  // --- Sound follows the stage ------------------------------------------------------------------
-  let heardKey = "";
-  let lastTick = -1;
-  let joinedCount = -1;
-  $effect(() => {
-    const { key, stage, sounds } = data;
-    if (!sound) return;
-    sound.setStyle(sanitizeMusicStyle(data.musicStyle));
-    if (!sounds) {
-      sound.stop();
-      heardKey = key;
-      return;
-    }
-    if (key === heardKey) return;
-    heardKey = key;
-    lastTick = -1;
-    if (stage === "lobby") {
-      if (data.music !== false) sound.play("lobby");
-      else sound.stop();
-    } else if (stage === "question") {
-      if (reading || data.music === false) sound.stop();
-      else sound.play("question");
-    } else if (stage === "results") {
-      sound.stop();
-      sound.chime();
-    } else if (stage === "leaderboard") {
-      sound.stop();
-      sound.drumroll();
-    } else if (stage === "podium") {
-      sound.stop();
-      sound.fanfare();
-    } else if (stage === "groups") {
-      sound.stop();
-      sound.chime();
-    } else if (stage === "pick") {
-      sound.stop();
-    }
-  });
-  // The game ended (or sounds went off) while its frame is still up: the music stops at once.
-  $effect(() => {
-    if (sound && (!data.sounds || data.music === false)) sound.stop();
-  });
-
-  // Get ready: a tick for each second of reading, then the music starts as the answers open.
-  let lastRead = -1;
-  $effect(() => {
-    if (!sound || !data.sounds || data.stage !== "question") return;
-    if (!reading) {
-      if (data.music !== false) sound.play("question");
-      return;
-    }
-    if (readLeft !== lastRead) {
-      lastRead = readLeft;
-      sound.tick();
-    }
-  });
-  // The last five seconds tick and the music hurries; at zero, the gong.
-  $effect(() => {
-    if (!sound || !data.sounds || data.stage !== "question" || left === null || left === lastTick) return;
-    lastTick = left;
-    sound.urgent(left <= 5);
-    if (left > 0 && left <= 5) sound.tick();
-    if (left === 0) {
-      sound.stop();
-      sound.gong();
-    }
-  });
-  // A pop for each new name in the lobby.
-  $effect(() => {
-    const count = data.joined.length;
-    if (sound && data.sounds && data.stage === "lobby" && joinedCount >= 0 && count > joinedCount) sound.pop();
-    joinedCount = count;
-  });
 
   // --- The leaderboard climbs -------------------------------------------------------------------
   /** "before": players in last round's order, scores as they were; "after": the new order, scores rolling up. */
@@ -241,25 +164,17 @@
       spinning = false;
       return () => {};
     }
-    let at = 0;
-    pick.winners.forEach((winner, index) => {
-      const steps = index === 0 ? 26 : 16;
-      if (data.sounds) later(at, () => sound?.drumroll(index === 0 ? 2.6 : 1.6));
-      for (let step = 0; step < steps; step++) {
-        // Quick at first, slowing to a stop: the gaps grow along a curve.
-        at += 45 + Math.round(320 * (step / steps) ** 2.4);
-        const name = step === steps - 1 ? winner.name : pick.names[Math.floor(Math.random() * pick.names.length)]!;
+    pickTimeline(pick.winners.length).forEach(({ ticks, reveal }, index) => {
+      const winner = pick.winners[index]!;
+      ticks.forEach((at, step) => {
+        const last = step === ticks.length - 1;
+        const name = last ? winner.name : pick.names[Math.floor(Math.random() * pick.names.length)]!;
         later(at, () => {
-          spinning = step !== steps - 1;
+          spinning = !last;
           reel = name;
         });
-      }
-      at += 250;
-      later(at, () => {
-        landed = [...landed, winner];
-        if (data.sounds) sound?.fanfare();
       });
-      at += 1400;
+      later(reveal, () => (landed = [...landed, winner]));
     });
     return () => timers.forEach(clearTimeout);
   }

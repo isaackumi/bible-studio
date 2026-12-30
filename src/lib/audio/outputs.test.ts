@@ -105,6 +105,12 @@ describe("when outputs come and go", () => {
   it("follows the audience screen to its own speakers", () => {
     expect(planOutput([home, dell], [home, dell], "auto", ["DELL U2415"])).toMatchObject({ switchTo: { id: "dell" }, notice: { kind: "moved", cause: "screen" } });
   });
+
+  it("uses the presenting TV before the laptop when HDMI adds an adapter to its name", () => {
+    const hdmi = { ...tv, name: "Samsung TV (NVIDIA High Definition Audio)" };
+    expect(chooseOutput([home, dell, hdmi], "auto", ["Samsung TV"])).toMatchObject({ output: hdmi, why: "display" });
+    expect(chooseOutput([home, dell, hdmi], "auto", ["Other TV"])).toMatchObject({ output: home, why: "computer" });
+  });
 });
 
 describe("a change made in the computer's own settings", () => {

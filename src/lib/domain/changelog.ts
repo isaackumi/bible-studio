@@ -16,6 +16,17 @@ export type Release = { version: string; date: string; highlights: Highlight[] }
 
 export const CHANGELOG: Release[] = [
   {
+    version: "0.6.25",
+    date: "2026-12-30",
+    highlights: [
+      { icon: "users", title: msg("Games & polls on the toolbar"), text: msg("Open the room, show its join code, or draft a quiz or poll from selected teaching sessions with AI."), show: null },
+      { icon: "sound", title: msg("Choose where game sound plays"), text: msg("Send game music and cues to room speakers or a Wi-Fi TV, and test the output before playing."), show: null },
+      { icon: "search", title: msg("Find and add songs with AI"), text: msg("Search by title or lyric line, review the matches, and add songs to the service."), show: null },
+      { icon: "timer", title: msg("Timers and countdowns in Service"), text: msg("Set a timer, give it a display name, and choose its text colors, size and media background."), show: null },
+      { icon: "refresh", title: msg("Updates and TV connections recover sooner"), text: msg("The updater checks after reconnecting, and saved TV links follow the presenter when its Wi-Fi address changes."), show: null },
+    ],
+  },
+  {
     version: "0.6.24",
     date: "2026-12-29",
     highlights: [

@@ -34,7 +34,14 @@ export const isRoomOutput = (output: AudioOutputDevice) => INTERFACES.includes(o
 const isConnected = (output: AudioOutputDevice) => output.transport !== "built-in" && output.transport !== "virtual";
 
 const byName = (a: AudioOutputDevice, b: AudioOutputDevice) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
-const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+function sameDisplay(name: string, screen: string): boolean {
+  const label = name.trim().toLowerCase();
+  const model = screen.trim().toLowerCase();
+  // Windows often adds the audio adapter after the TV name, such as "SAMSUNG (NVIDIA High Definition Audio)".
+  const withoutAdapter = label.replace(/\s+\([^()]+\)$/, "").replace(/^(?:hdmi|displayport)\s*[:–-]\s*/, "");
+  return !!model && (label === model || withoutAdapter === model);
+}
 
 /**
  * The output to use, in this order:
@@ -58,7 +65,7 @@ export function chooseOutput(outputs: AudioOutputDevice[], choice: OutputChoice,
   const interfaces = usable.filter((output) => INTERFACES.includes(output.transport)).sort(byName);
   if (interfaces[0]) return { output: interfaces[0], why: "interface", missing };
   const displays = usable.filter((output) => DISPLAYS.includes(output.transport)).sort(byName);
-  const screen = displays.find((output) => audienceScreens.some((name) => sameName(name, output.name)));
+  const screen = displays.find((output) => audienceScreens.some((name) => sameDisplay(output.name, name)));
   if (screen) return { output: screen, why: "display", missing };
   // A virtual output (a meeting app's) is heard by nobody: the computer's own speakers instead.
   const own = outputs.find((output) => output.transport === "built-in");

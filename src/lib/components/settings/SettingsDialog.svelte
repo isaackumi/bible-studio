@@ -196,14 +196,11 @@
 
   // Updates (desktop): signed releases from GitHub, checked and installed by the session.
   let updateNote = $state("");
-  let checkingUpdate = $state(false);
   const updateReady = $derived(session.availableUpdate?.version ?? null);
-  const updateBusy = $derived(session.updateBusy || checkingUpdate);
+  const updateBusy = $derived(session.updateBusy || session.updateChecking);
 
   async function checkUpdate() {
-    checkingUpdate = true;
     updateNote = await session.checkForUpdate();
-    checkingUpdate = false;
   }
 
   async function installUpdate() {
@@ -598,9 +595,9 @@
     { feature: "songSuggest", group: "sermons", title: msg("Songs for a sermon"), about: msg("Songs from your library that fit, and a few to add. Sermon › Suggest songs.") },
     { feature: "notes", group: "sermons", title: msg("Live sermon notes"), about: msg("Clean notes from what the preacher says, every few minutes; you accept each version. Sermon › Take live notes.") },
     { feature: "verses", group: "listening", title: msg("Verses by meaning, while listening"), about: msg("Names a verse the preacher paraphrases; sure ones go on Preview. Only phrases that sound like scripture are sent.") },
-    { feature: "songLookup", group: "songs", title: msg("Look up a song"), about: msg("Words for songs you don't have yet. Songs › Import.") },
+    { feature: "songLookup", group: "songs", title: msg("AI song search"), about: msg("Find a song by title, lyric line or theme") },
     { feature: "captions", group: "room", title: msg("Caption translation"), about: msg("Live captions in up to four languages, on phones in the room.") },
-    { feature: "games", group: "room", title: msg("Quizzes"), about: msg("A quiz from a sermon, a reading or a topic, to play on phones. You check every question first.") },
+    { feature: "games", group: "room", title: msg("Games & polls"), about: msg("Draft a quiz or poll from your description or teaching notes") },
   ];
 
   function setMode(mode: OutputMode) {
@@ -1626,17 +1623,17 @@
       {:else if section === "updates"}
         <section class="rows">
           <div class="row">
-            <div class="row-copy"><strong>Church Studio {APP_VERSION}</strong><span>{t("The copy you launched is the one that is running.")}</span></div>
-            <span class="pill">{t("Current")}</span>
+            <div class="row-copy"><strong>Church Studio {APP_VERSION}</strong><span>{t("The version running on this computer.")}</span></div>
           </div>
           <div class="row">
-            <div class="row-copy"><strong>{t("Updates")}</strong><span>{updateNote || (isDesktop() ? t("New versions are signed by Church Studio; only those install. Your library stays as it is.") : t("The browser version is always the latest."))}</span></div>
+            <div class="row-copy"><strong>{t("Updates")}</strong><span role="status">{session.updateProgress || updateNote || (isDesktop() ? t("Each computer checks for and installs its own updates.") : t("The browser version is always the latest."))}</span></div>
             <div class="row-end">
               {#if updateReady}
-                <button type="button" class="btn primary" disabled={updateBusy} onclick={() => void installUpdate()}>{updateBusy ? t("Installing…") : t("Install {updateReady} and restart", { updateReady })}</button>
+                <button type="button" class="btn primary" disabled={updateBusy} onclick={() => void installUpdate()}>{session.updateBusy ? t("Updating…") : session.updateChecking ? t("Checking…") : t("Install {updateReady} and restart", { updateReady })}</button>
               {:else}
                 <button type="button" class="btn" disabled={!isDesktop() || updateBusy} onclick={() => void checkUpdate()}>{updateBusy ? t("Checking…") : t("Check for updates")}</button>
               {/if}
+              {#if isDesktop()}<button type="button" class="btn" disabled={session.updateBusy} onclick={() => void openExternal(`${SITE_URL}/#download`)}>{t("Download installer")}</button>{/if}
             </div>
           </div>
           <div class="row">

@@ -49,7 +49,14 @@
     {:else if overlay.kind === "countdown"}
       {#if overlay.endsAt}
         {@const view = left(overlay.endsAt)}
-        <div class="ov-count {overlay.cover ? 'cover' : overlay.spot} size-{overlay.size} fill-{overlay.fill ?? 'dark'}" class:over={view.over} class:short={view.short} style:--accent-bar={overlay.color}>
+        <div class="ov-count {overlay.cover ? 'cover' : overlay.spot} size-{overlay.size} fill-{overlay.fill ?? 'dark'}" class:over={view.over} class:short={view.short} style:--accent-bar={overlay.color} style:--timer-ink={overlay.timeColor} style:--timer-label={overlay.labelColor} style:--timer-back={overlay.backgroundColor} style:--timer-weight={overlay.bold === false ? "500" : undefined}>
+          {#if overlay.imageUrl}
+            {#if overlay.backgroundVideo}
+              <video class="ov-count-media" src={still ? overlay.imageUrl + "#t=0.1" : overlay.imageUrl} autoplay={!still} muted loop playsinline preload={still ? "metadata" : "auto"}></video>
+            {:else}
+              <img class="ov-count-media" src={overlay.imageUrl} alt="" />
+            {/if}
+          {/if}
           {#if overlay.showLabel !== false}<span class="ov-count-label">{#if overlay.rich}<InlineRich doc={overlay.rich} />{:else}{overlay.text || overlay.section}{/if}</span>{/if}
           <span class="ov-count-time">{view.text}</span>
         </div>
@@ -102,10 +109,13 @@
   .ov-count.center { top: 50%; left: 50%; transform: translate(-50%, -50%); }
   .bar-top .ov-count.top, .bar-top .ov-count.top-left, .bar-top .ov-count.top-right { top: 124px; }
   .bar-bottom .ov-count.bottom, .bar-bottom .ov-count.bottom-left, .bar-bottom .ov-count.bottom-right { bottom: 124px; }
-  .ov-count-label { font-size: 0.42em; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.9; white-space: nowrap; max-width: 14em; overflow: hidden; text-overflow: ellipsis; }
-  .ov-count-time { font-weight: 750; font-variant-numeric: tabular-nums; letter-spacing: 0.01em; }
+  .ov-count { isolation: isolate; overflow: hidden; }
+  .ov-count-media { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: -1; }
+  .ov-count:has(.ov-count-media) :is(.ov-count-label, .ov-count-time) { text-shadow: 0 0.04em 0.18em #000; }
+  .ov-count-label { color: var(--timer-label, #fff); font-size: 0.42em; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.9; white-space: nowrap; max-width: 14em; overflow: hidden; text-overflow: ellipsis; }
+  .ov-count-time { color: var(--timer-ink, #fff); font-weight: var(--timer-weight, 750); font-variant-numeric: tabular-nums; letter-spacing: 0.01em; }
   /* Box styles: filled with its colour, or no box at all (words only, with a shadow to read on anything). */
-  .ov-count.fill-color { background: var(--accent-bar); border-bottom-color: rgb(0 0 0 / 0.25); }
+  .ov-count.fill-color { background: var(--timer-back, var(--accent-bar)); border-bottom-color: rgb(0 0 0 / 0.25); }
   .ov-count.fill-clear { background: none; border-bottom: 0; text-shadow: 0 0.04em 0.18em rgb(0 0 0 / 0.75); }
   /* Full screen: in front of whatever is showing, the time as big as the screen allows. */
   .ov-count.cover { inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.06em; padding: 0; border: 0; border-radius: 0; background: #050505; font-size: 300px; z-index: 2; }
@@ -113,12 +123,12 @@
   .ov-count.cover.size-l { font-size: 400px; }
   .ov-count.cover.size-xl { font-size: 500px; }
   .ov-count.cover .ov-count-label { font-size: 0.22em; max-width: 80%; }
-  .ov-count.cover.fill-color { background: var(--accent-bar); }
+  .ov-count.cover.fill-color { background: var(--timer-back, var(--accent-bar)); }
   .ov-count.cover.fill-clear { background: rgb(0 0 0 / 0.55); }
   .ov-count.cover::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 0.035em; background: var(--accent-bar); }
   .ov-count.cover.fill-color::after, .ov-count.cover.fill-clear::after { display: none; }
   .ov-count.short { border-bottom-color: #f5a524; }
-  .ov-count.short .ov-count-time { color: #ffd27a; }
+  .ov-count.short .ov-count-time { color: var(--timer-ink, #ffd27a); }
   .ov-count.over { border-bottom-color: #e5484d; background: rgba(120, 10, 20, 0.82); }
   .ov-count.over .ov-count-time { animation: ov-done 1s steps(2, jump-none) infinite; }
   @keyframes ov-done { 50% { opacity: 0.35; } }

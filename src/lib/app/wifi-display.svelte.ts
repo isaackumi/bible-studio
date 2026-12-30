@@ -11,6 +11,7 @@ import { WIFI_SCREEN } from "../display/screens";
 import { presentQr } from "../domain/overlays";
 import { t } from "../i18n/core";
 import { session } from "./session.svelte";
+import { audienceRoom } from "./rooms.svelte";
 
 const KEY = "cs-wifi-display";
 /** This computer's TV link (church-studio…/tv/CODE) and the key that moves it. */
@@ -27,6 +28,9 @@ class WifiDisplay {
   url = $state("");
   /** TV browsers showing the screen now. */
   watching = $state(0);
+  get playsGameSound(): boolean {
+    return this.on && this.watching > 0 && audienceRoom.soundOnTv;
+  }
   error = $state("");
   /** The address to bookmark on the TV once: it follows this computer when its Wi-Fi address changes. */
   link = $state("");
@@ -67,6 +71,9 @@ class WifiDisplay {
   private beatTimer: ReturnType<typeof setInterval> | undefined;
   private writes = Promise.resolve();
   private sent: { frame: string; folderPicture: string | null } | null = null;
+  private advertised = "";
+  private syncing = false;
+  private lookup: Promise<void> | null = null;
 
   /** Turned on before: on again after a restart, so a TV left on picks the screen back up. */
   resume = () => {
@@ -97,9 +104,9 @@ class WifiDisplay {
       return;
     }
     this.error = "";
-    this.url = `${new URL(status.url).origin}/?lan=1`;
+    this.url = status.url ? `${new URL(status.url).origin}/?lan=1` : "";
     this.on = true;
-    void this.refreshLink();
+    void this.syncAddress();
     void this.readNetwork();
     try {
       localStorage.setItem(KEY, "1");
@@ -122,6 +129,7 @@ class WifiDisplay {
     // it, so a TV can tell a still screen from a computer whose app has stopped.
     this.beatTimer = setInterval(() => {
       if (this.sent) void invoke("lan_screen_beat").catch(() => {});
+      void this.syncAddress();
     }, 10_000);
     this.countTimer = setInterval(() => {
       void invoke<number>("lan_screen_watching")
@@ -147,7 +155,8 @@ class WifiDisplay {
     const { model, sourceId } = session.live.program;
     const folderPicture = sourceId?.startsWith("picture:") ? sourceId.slice("picture:".length) : null;
     const screens = session.screensForNow().filter((screen) => screen.displayKey === WIFI_SCREEN).map(({ id, role, also, between }) => ({ id, role, also, between }));
-    const frame = JSON.stringify({ model: lanSafe(model), aspect: canvas.width / canvas.height, screens });
+    const gameSound = this.playsGameSound && audienceRoom.sounds && audienceRoom.gameOnScreen && audienceRoom.screenStage !== null && model.game?.sounds === true;
+    const frame = JSON.stringify({ model: lanSafe(model), aspect: canvas.width / canvas.height, screens, gameSound });
     return { frame, folderPicture };
   }
 
@@ -160,6 +169,7 @@ class WifiDisplay {
 
   stop = async () => {
     this.on = false;
+    this.advertised = "";
     this.watching = 0;
     this.stopWatching?.();
     this.stopWatching = null;
@@ -175,8 +185,36 @@ class WifiDisplay {
     await this.writeScreen(null, null).catch(() => {});
   };
 
-  /** Tell the server where this computer is on the Wi-Fi today, so the TV's bookmark still lands here. */
-  private refreshLink = async () => {
+  /** Resolve the address from the current interfaces even when the output is already running. */
+  refreshAddress = () => {
+    if (!this.on) return Promise.resolve();
+    this.lookup ??= api.remoteLanStatus().then((status) => {
+      if (this.on) this.url = status.listening && status.url ? `${new URL(status.url).origin}/?lan=1` : "";
+    }).finally(() => { this.lookup = null; });
+    return this.lookup;
+  };
+
+  private async syncAddress() {
+    if (this.syncing || !this.on) return;
+    this.syncing = true;
+    try {
+      await this.refreshAddress();
+      const address = this.url;
+      if (!this.on || !address) return;
+      const { sharedTv } = await import("./shared-tv.svelte");
+      await Promise.allSettled([
+        this.advertised !== address ? this.refreshLink(address) : Promise.resolve(),
+        sharedTv.refreshAddress(address),
+      ]);
+    } catch {
+      // Retry on the next heartbeat if the interface or network is temporarily unavailable.
+    } finally {
+      this.syncing = false;
+    }
+  }
+
+  /** Update the same bookmark after DHCP changes the address. Remember success so failures retry. */
+  private async refreshLink(address: string) {
     let saved: { code?: string; secret?: string } = {};
     try {
       saved = JSON.parse(localStorage.getItem(LINK_KEY) ?? "{}") as typeof saved;
@@ -184,15 +222,16 @@ class WifiDisplay {
       saved = {};
     }
     if (saved.code) this.link = `${SITE_URL}/tv/${saved.code}`;
-    const answer = await serverCall<{ code: string; secret: string }>("/v1/tv", { url: this.url, ...saved });
+    const answer = await serverCall<{ code: string; secret: string }>("/v1/tv", { url: address, ...saved });
     if (!answer.ok) return; // No internet: the direct address still works, and the link is updated next time.
     this.link = `${SITE_URL}/tv/${answer.data.code}`;
+    if (this.on) this.advertised = address;
     try {
       localStorage.setItem(LINK_KEY, JSON.stringify(answer.data));
     } catch {
       // Not kept: a new link is made next time.
     }
-  };
+  }
 
   private writeScreen(frame: string | null, folderPicture: string | null) {
     // A handoff must wait for any older write before it publishes the new frame.

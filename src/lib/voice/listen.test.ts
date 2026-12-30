@@ -28,6 +28,8 @@ describe("voice listen", () => {
   it("names the System Settings toggle when macOS has denied the mic", () => {
     expect(accessMessage({ microphone: "denied", speech: "granted" }, false)).toContain("Microphone");
     expect(accessMessage({ microphone: "granted", speech: "denied" }, false)).toContain("Speech Recognition");
+    expect(accessMessage({ microphone: "granted", speech: "denied" }, false, false)).toBeNull();
+    expect(accessMessage({ microphone: "denied", speech: "denied" }, false, false)).toContain("Microphone");
     expect(accessMessage({ microphone: "granted", speech: "granted" }, false)).toBeNull();
   });
 

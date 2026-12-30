@@ -342,7 +342,7 @@ mod windows {
     }
 }
 
-pub fn request_access() -> Result<ListenAccess, String> {
+pub fn request_access(_system_speech: bool) -> Result<ListenAccess, String> {
     #[cfg(target_os = "macos")]
     {
         if !macos::inside_app_bundle() {
@@ -351,7 +351,7 @@ pub fn request_access() -> Result<ListenAccess, String> {
                     .into(),
             );
         }
-        macos::request_access()
+        macos::request_access(_system_speech)
     }
     #[cfg(target_os = "windows")]
     {
@@ -538,10 +538,10 @@ mod macos {
         super::helper::start(app, run, command, feed)
     }
 
-    pub fn request_access() -> Result<ListenAccess, String> {
+    pub fn request_access(system_speech: bool) -> Result<ListenAccess, String> {
         Ok(ListenAccess {
             microphone: request_microphone()?,
-            speech: request_speech()?,
+            speech: if system_speech { request_speech()? } else { "unused".into() },
             blocked: None,
         })
     }

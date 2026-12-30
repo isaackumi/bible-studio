@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import ScreenCardEditor from "./ScreenCardEditor.svelte";
   import { session } from "../../app/session.svelte";
   import type { ScreenDest, Service } from "../../domain/types";
@@ -8,10 +9,10 @@
 
   // Everything this service does by itself while it runs, one topic at a time: each topic in the
   // list says how it is set now, and the summary on top reads the whole service in one line.
-  let { service, onclose }: { service: Service; onclose: () => void } = $props();
+  let { service, onclose, timers = false }: { service: Service; onclose: () => void; timers?: boolean } = $props();
 
   type Topic = "live" | "moving" | "readings" | "screen" | "warnings";
-  let topic = $state<Topic>("moving");
+  let topic = $state<Topic>(untrack(() => timers ? "screen" : "moving"));
   let armedReset = $state(false);
 
   const DESTS: Array<[ScreenDest, string]> = [

@@ -17,7 +17,9 @@
   let sort = $state<Sort>("top");
   let query = $state("");
   let copied = $state(false);
+  let copyFailed = $state(false);
   let ending = $state(false);
+  let closing = $state(false);
   // The whole window, for running a game or a busy question time; remembered for next time.
   let wide = $state(readWide());
 
@@ -99,92 +101,116 @@
 
   async function copyLink() {
     if (!audienceRoom.current) return;
+    copyFailed = false;
     try {
       await navigator.clipboard.writeText(audienceRoom.current.joinUrl);
       copied = true;
       setTimeout(() => (copied = false), 1500);
     } catch {
       copied = false;
+      copyFailed = true;
+    }
+  }
+
+  async function closeRoom() {
+    if (!ending) {
+      ending = true;
+      setTimeout(() => (ending = false), 4000);
+      return;
+    }
+    ending = false;
+    closing = true;
+    try {
+      await audienceRoom.end();
+    } finally {
+      closing = false;
     }
   }
 </script>
 
-<aside class="audience dock-drawer" class:wide aria-label={t("Audience")}>
-  <header>
-    <div>
-      <h2>{t("Audience")}</h2>
-      <p>{view ? tn(view.people, "{n} person here now", "{n} people here now") : t("Questions, quizzes and polls from people's phones")}</p>
+<aside class="audience dock-drawer" class:wide aria-label={t("Games & polls")}>
+  <div class="heading">
+    <header>
+      <h2>{t("Games & polls")}</h2>
+      <div class="head-tools">
+        <button type="button" class="icon-btn" aria-label={wide ? t("Back to the side") : t("Full window")} data-tip={wide ? t("Back to the side") : t("Full window: more room to run the game")} aria-pressed={wide} onclick={toggleWide}><Icon name={wide ? "shrink" : "expand"} size={16} /></button>
+        <button type="button" class="icon-btn" aria-label={t("Close")} onclick={() => audienceRoom.hide()}><Icon name="close" size={16} /></button>
+      </div>
+    </header>
+    <div class="tabs" role="group" aria-label={t("Activities")} data-tour="aud-tabs">
+      <button type="button" aria-pressed={tab === "games"} class:on={tab === "games"} data-tour="aud-tab-games" onclick={() => (audienceRoom.tab = "games")}><Icon name="layout" size={15} />{t("Quizzes and polls")}</button>
+      <button type="button" aria-pressed={tab === "questions"} class:on={tab === "questions"} onclick={() => (audienceRoom.tab = "questions")}><Icon name="help" size={15} />{t("Q&A")}{#if counts.waiting}<b>{counts.waiting}</b>{/if}</button>
+      <button type="button" aria-pressed={tab === "prayer"} class:on={tab === "prayer"} onclick={() => (audienceRoom.tab = "prayer")}><Icon name="lock" size={15} />{t("Prayer")}{#if prayerCounts.new}<b>{prayerCounts.new}</b>{/if}</button>
+      <button type="button" aria-pressed={tab === "pick"} class:on={tab === "pick"} data-tour="aud-tab-pick" onclick={() => (audienceRoom.tab = "pick")}><Icon name="users" size={15} />{t("Pick someone")}</button>
     </div>
-    <div class="head-tools">
-      <button type="button" class="icon-btn" aria-label={wide ? t("Back to the side") : t("Full window")} data-tip={wide ? t("Back to the side") : t("Full window: more room to run the game")} aria-pressed={wide} onclick={toggleWide}><Icon name={wide ? "shrink" : "expand"} size={16} /></button>
-      <button type="button" class="icon-btn" aria-label={t("Close")} onclick={() => audienceRoom.hide()}><Icon name="close" size={16} /></button>
-    </div>
-  </header>
+  </div>
 
-  {#if audienceRoom.current}
-    {@const room = audienceRoom.current}
-    <section class="join" data-tour="aud-join">
-      <div class="qr"><QrView qr={{ data: room.joinUrl, style: "rounded", dark: "#111111", light: "#ffffff", caption: "" }} /></div>
-      <div class="join-copy">
-        <span class="code" aria-label={t("Room code {code}", { code: room.code })}>{room.code}</span>
-        <span class="link">{room.joinUrl.replace(/^https?:\/\//, "")}</span>
-        <div class="row">
-          <button type="button" class="btn accent" onclick={() => audienceRoom.qrOnPreview()}>{t("QR on Preview")}</button>
+  <section class="room" aria-label={t("Phone room")} data-tour="aud-join">
+    {#if audienceRoom.current}
+      {@const room = audienceRoom.current}
+      <div class="room-bar">
+        <div class="room-status">
+          <span class="code" aria-label={t("Room code {code}", { code: room.code })}>{room.code}</span>
+          <span class="people"><Icon name="users" size={13} /> {view ? tn(view.people, "{n} person here now", "{n} people here now") : t("Room open")}</span>
+        </div>
+        <div class="room-actions">
+          <button type="button" class="btn accent" onclick={() => audienceRoom.qrOnPreview()}><Icon name="qr" size={14} /> {t("QR on Preview")}</button>
           <button type="button" class="btn" onclick={copyLink}>{copied ? t("Copied") : t("Copy link")}</button>
         </div>
       </div>
-    </section>
-    <!-- The screen on phones, tablets and TV browsers: anyone with the link sees what the room sees. -->
-    <section class="share">
-      <label class="share-head">
-        <input type="checkbox" class="switch" checked={audienceRoom.sharing} onchange={(event) => audienceRoom.share(event.currentTarget.checked)} />
-        <span><strong>{t("Show the screen on phones and browsers")}</strong><em>{audienceRoom.sharing ? t("Sharing what goes LIVE. Pictures and videos stay on this computer; words, songs and scripture show.") : t("For an overflow room, a TV with a browser, or people's own phones.")}</em></span>
-      </label>
-      {#if audienceRoom.sharing && audienceRoom.displayUrl}
-        <div class="row">
-          <span class="link">{audienceRoom.displayUrl.replace(/^https?:\/\//, "")}</span>
-          <button type="button" class="btn" onclick={() => audienceRoom.displayQrOnPreview()}>{t("Its QR on Preview")}</button>
-          <button type="button" class="btn" onclick={() => navigator.clipboard.writeText(audienceRoom.displayUrl ?? "").catch(() => {})}>{t("Copy")}</button>
+      {#if copyFailed}<p class="error room-error" role="alert">{t("Could not copy the link. Select it in Room settings.")}</p>{/if}
+      <details class="room-options">
+        <summary><Icon name="settings" size={14} /> {t("Room settings")} <Icon name="chevron-down" size={14} /></summary>
+        <div class="options">
+          <div class="join">
+            <div class="qr"><QrView qr={{ data: room.joinUrl, style: "rounded", dark: "#111111", light: "#ffffff", caption: "" }} /></div>
+            <span class="join-link">{room.joinUrl}</span>
+          </div>
+          <section class="share">
+            <label class="share-head">
+              <input type="checkbox" class="switch" checked={audienceRoom.sharing} onchange={(event) => audienceRoom.share(event.currentTarget.checked)} />
+              <span><strong>{t("Show the screen on phones and browsers")}</strong><em>{audienceRoom.sharing ? t("Sharing what goes LIVE. Pictures and videos stay on this computer; words, songs and scripture show.") : t("For an overflow room, a TV with a browser, or people's own phones.")}</em></span>
+            </label>
+            {#if audienceRoom.sharing && audienceRoom.displayUrl}
+              <div class="row">
+                <span class="link">{audienceRoom.displayUrl.replace(/^https?:\/\//, "")}</span>
+                <button type="button" class="btn" onclick={() => audienceRoom.displayQrOnPreview()}>{t("Its QR on Preview")}</button>
+                <button type="button" class="btn" onclick={() => navigator.clipboard.writeText(audienceRoom.displayUrl ?? "").catch(() => {})}>{t("Copy")}</button>
+              </div>
+            {/if}
+          </section>
+          <section class="share">
+            <label class="share-head">
+              <input type="checkbox" class="switch" checked={view?.room.reactions ?? false} onchange={(event) => audienceRoom.settings({ reactions: event.currentTarget.checked })} />
+              <span><strong>{t("Reactions from phones")}</strong><em>{t("People tap 🙏 ❤️ 👏 🙌 or Amen. You see the last minute's here.")}</em></span>
+            </label>
+            {#if view?.room.reactions}
+              <div class="row reactions">
+                {#each REACTIONS as kind (kind)}
+                  <span class="reaction" class:quiet={!reactions[kind]}>{reactionMark(kind)} <b>{reactions[kind] ?? 0}</b></span>
+                {/each}
+                <button type="button" class="btn" disabled={!reacted} onclick={() => audienceRoom.reactionsOnPreview()}>{t("On Preview")}</button>
+              </div>
+            {/if}
+          </section>
+          <button type="button" class="btn close-room" disabled={closing} title={t("Everyone's phone is disconnected and the room code stops working. Open a new room any time.")} onclick={() => void closeRoom()}>{ending ? t("Press again to close the room for everyone") : t("Close the room")}</button>
         </div>
-      {/if}
-    </section>
-    <!-- Reactions from phones: counted here as they come; on the screen only through Preview and LIVE. -->
-    <section class="share">
-      <label class="share-head">
-        <input type="checkbox" class="switch" checked={view?.room.reactions ?? false} onchange={(event) => audienceRoom.settings({ reactions: event.currentTarget.checked })} />
-        <span><strong>{t("Reactions from phones")}</strong><em>{t("People tap 🙏 ❤️ 👏 🙌 or Amen. You see the last minute's here.")}</em></span>
-      </label>
-      {#if view?.room.reactions}
-        <div class="row reactions">
-          {#each REACTIONS as kind (kind)}
-            <span class="reaction" class:quiet={!reactions[kind]}>{reactionMark(kind)} <b>{reactions[kind] ?? 0}</b></span>
-          {/each}
-          <button type="button" class="btn" disabled={!reacted} onclick={() => audienceRoom.reactionsOnPreview()}>{t("On Preview")}</button>
-        </div>
-      {/if}
-    </section>
-  {/if}
+      </details>
+    {:else}
+      <div class="room-bar">
+        <span class="people"><Icon name="users" size={15} /> {t("Room closed")}</span>
+        <button type="button" class="btn accent" disabled={audienceRoom.busy} onclick={() => void audienceRoom.start()}>{audienceRoom.busy ? t("Opening…") : t("Open a room")}</button>
+      </div>
+    {/if}
+  </section>
   {#if audienceRoom.error}<p class="error" role="alert">{audienceRoom.error}</p>{/if}
 
-    <div class="tabs" role="tablist" data-tour="aud-tabs">
-      <button type="button" role="tab" aria-selected={tab === "questions"} class:on={tab === "questions"} onclick={() => (audienceRoom.tab = "questions")}>{t("Questions")}{#if counts.waiting}<b>{counts.waiting}</b>{/if}</button>
-      <button type="button" role="tab" aria-selected={tab === "prayer"} class:on={tab === "prayer"} onclick={() => (audienceRoom.tab = "prayer")}>{t("Prayer")}{#if prayerCounts.new}<b>{prayerCounts.new}</b>{/if}</button>
-      <button type="button" role="tab" aria-selected={tab === "games"} class:on={tab === "games"} data-tour="aud-tab-games" onclick={() => (audienceRoom.tab = "games")}>{t("Quizzes and polls")}</button>
-      <button type="button" role="tab" aria-selected={tab === "pick"} class:on={tab === "pick"} data-tour="aud-tab-pick" onclick={() => (audienceRoom.tab = "pick")}>{t("Pick someone")}</button>
-    </div>
-
     {#if tab === "pick" && !audienceRoom.current}
-      <div class="start">
-        <p>{t("Open a room and show its QR code. Everyone who joins on their phone goes into the draw: pick a winner or a volunteer, or split the room into groups.")}</p>
-        <button type="button" class="primary" disabled={audienceRoom.busy} onclick={() => audienceRoom.start()}>{audienceRoom.busy ? t("Opening…") : t("Open a room")}</button>
-      </div>
+      <p class="start">{t("Pick a volunteer at random or split the people who join into groups.")}</p>
     {:else if tab === "pick"}
       <PickTab />
     {:else if tab === "prayer" && !audienceRoom.current}
-      <div class="start">
-        <p>{t("Open a room and show its QR code. People can send a prayer request from their phone, with their name or without. Only this desk sees it: never the screen, never anyone else's phone.")}</p>
-        <button type="button" class="primary" disabled={audienceRoom.busy} onclick={() => audienceRoom.start()}>{audienceRoom.busy ? t("Opening…") : t("Open a room")}</button>
-      </div>
+      <p class="start">{t("Open a room to receive private prayer requests from people's phones.")}</p>
     {:else if tab === "prayer"}
       <div class="q-tools">
         <div class="switches">
@@ -221,10 +247,7 @@
         {/each}
       </ol>
     {:else if tab === "questions" && !audienceRoom.current}
-      <div class="start">
-        <p>{t("Open a room and show its QR code. People join on their phones over the internet (no app, no Wi-Fi needed), then ask questions, vote, and play quizzes. Nothing reaches the screen until you put it there.")}</p>
-        <button type="button" class="primary" disabled={audienceRoom.busy} onclick={() => audienceRoom.start()}>{audienceRoom.busy ? t("Opening…") : t("Open a room")}</button>
-      </div>
+      <p class="start">{t("Open a room to let people submit questions and vote from their phones.")}</p>
     {:else if tab === "questions"}
       <!-- How questions come in, which to show, and finding one: together, above the list. -->
       <div class="q-tools">
@@ -297,12 +320,6 @@
       <GamesTab />
     {/if}
 
-    {#if audienceRoom.current}
-    <footer>
-      <!-- Two presses, so a room is never ended by a slip. -->
-      <button type="button" class="link danger" title={t("Everyone's phone is disconnected and the room code stops working. Open a new room any time.")} onclick={() => { if (ending) void audienceRoom.end(); else { ending = true; setTimeout(() => (ending = false), 4000); } }}>{ending ? t("Press again to close the room for everyone") : t("Close the room")}</button>
-    </footer>
-    {/if}
 </aside>
 
 <style>
@@ -310,35 +327,48 @@
   .audience > :global(*) { width: 100%; flex: none; }
   .audience.wide { left: 0; width: auto; z-index: 60; padding: 20px max(20px, calc((100vw - 1100px) / 2)); border-left: 0; box-shadow: none; }
   .head-tools { display: flex; gap: 2px; }
-  header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-  h2 { margin: 0; font-size: 17px; font-weight: 750; }
-  header p { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; }
+  .heading { display: grid; gap: 10px; position: sticky; top: 0; z-index: 2; background: var(--panel); box-shadow: 0 -16px 0 var(--panel); }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  h2 { margin: 0; font-size: 18px; font-weight: 750; }
   .icon-btn { display: grid; place-items: center; width: 30px; height: 30px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; }
   .icon-btn:hover { background: color-mix(in srgb, currentColor 10%, transparent); color: var(--ink); }
-  .start p { margin: 0 0 12px; color: var(--muted); line-height: 1.5; }
-  .primary { width: 100%; height: 40px; border: 0; border-radius: 10px; background: var(--accent); color: var(--on-accent, #fff); font: inherit; font-weight: 700; cursor: pointer; }
-  .primary:disabled { opacity: 0.6; }
+  .start { margin: 0; padding: 4px 0; color: var(--muted); line-height: 1.5; }
   .error { margin: 0; color: var(--danger, #ff6b5e); font-size: 12.5px; }
-  .join { display: flex; gap: 14px; align-items: center; padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--field, rgb(255 255 255 / 0.03)); }
-  .qr { flex: none; width: 104px; height: 104px; padding: 6px; border-radius: 10px; background: #fff; }
-  .join-copy { min-width: 0; display: grid; gap: 4px; }
-  .code { font-size: 24px; font-weight: 800; letter-spacing: 0.12em; }
+  .room { border: 1px solid var(--line); border-radius: 12px; background: var(--field); }
+  .room-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 9px 10px; }
+  .room-status { display: grid; gap: 4px; }
+  .code { font-size: 16px; font-weight: 750; letter-spacing: 0.1em; }
+  .people { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; }
+  .room-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .room-error { padding: 0 10px 8px; }
+  .room-options { border-top: 1px solid var(--line); }
+  .room-options > summary { display: flex; align-items: center; gap: 7px; min-height: 34px; padding: 4px 10px; list-style: none; color: var(--muted); font-size: 12px; font-weight: 650; cursor: pointer; }
+  .room-options > summary::-webkit-details-marker { display: none; }
+  .room-options > summary:hover, .room-options[open] > summary { color: var(--ink); }
+  .room-options > summary :global(svg:last-child) { margin-left: auto; }
+  .room-options[open] > summary :global(svg:last-child) { transform: rotate(180deg); }
+  .options { display: grid; gap: 8px; padding: 0 10px 10px; }
+  .join { display: flex; gap: 10px; align-items: center; }
+  .qr { flex: none; width: 76px; height: 76px; padding: 5px; border-radius: 7px; background: #fff; }
+  .join-link { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; user-select: text; }
   .link { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
   .row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
-  .btn { height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--ink); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+  .btn { min-height: 29px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--ink); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+  .room-actions .btn { display: inline-flex; align-items: center; gap: 5px; }
   .btn:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
   .btn.accent { border-color: transparent; background: var(--accent); color: var(--on-accent, #fff); }
+  .close-room { justify-self: start; color: var(--danger-text, var(--danger, #ff6b5e)); }
   .share { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
   .share-head { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
   .share-head span { display: grid; gap: 2px; }
   .share-head strong { font-size: 13px; }
   .share-head em { font-style: normal; color: var(--muted); font-size: 12px; line-height: 1.4; }
-  .tabs { display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: color-mix(in srgb, currentColor 7%, transparent); }
-  .tabs button { flex: 1 1 auto; height: 30px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font: inherit; font-weight: 650; white-space: nowrap; cursor: pointer; }
-  /* The chosen tab in ink on the panel, like the filters below: panel-2 was too close to the panel to see. */
-  .tabs button.on { background: var(--ink); color: var(--panel); }
-  .tabs button.on b { background: var(--accent); }
-  .tabs b { margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--accent); color: var(--on-accent, #fff); font-size: 11px; }
+  .tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: var(--field); }
+  .tabs button { display: flex; align-items: center; justify-content: center; gap: 5px; min-height: 32px; padding: 3px 7px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; font-weight: 680; cursor: pointer; }
+  @media (min-width: 680px) { .wide .tabs { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  .tabs button:hover { color: var(--ink); }
+  .tabs button.on { background: var(--panel); border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); color: var(--ink); }
+  .tabs b { padding: 0 5px; border-radius: 999px; background: var(--accent); color: var(--on-accent, #fff); font-size: 11px; }
   .private-note { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.4; }
   .reactions { align-items: center; }
   .reaction { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border-radius: 999px; background: color-mix(in srgb, currentColor 8%, transparent); font-size: 13px; }
@@ -385,7 +415,4 @@
   .next-up em { font-style: normal; font-size: 13.5px; line-height: 1.4; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   .next-up:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); }
   .empty { color: var(--muted); text-align: center; padding: 20px 8px; }
-  footer { margin-top: auto; padding-top: 8px; }
-  .link { border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; padding: 4px 0; }
-  .link.danger:hover { color: var(--danger, #ff6b5e); }
 </style>

@@ -378,7 +378,7 @@
     </div>
   {:else if model.layout === "game" && model.game}
     <!-- Loaded the first time a game is shown: its look, music and confetti stay out of every other frame. -->
-    {#await import("./game/GameScreen.svelte") then { default: GameScreen }}<GameScreen data={model.game} {audio} />{/await}
+    {#await import("./game/GameScreen.svelte") then { default: GameScreen }}<GameScreen data={model.game} />{/await}
   {:else if model.layout === "qr" && model.qr}
     <QrView qr={model.qr} />
   {:else if model.layout === "image" && model.imageUrl}

@@ -26,7 +26,6 @@ const MAX_REQUEST: usize = 64 * 1024;
 
 pub struct LanRemote {
     pub listening: Mutex<bool>,
-    pub url: Mutex<String>,
     pub error: Mutex<String>,
     started: Mutex<bool>,
     stopping: AtomicBool,
@@ -114,7 +113,6 @@ impl Default for LanRemote {
     fn default() -> Self {
         Self {
             listening: Mutex::new(false),
-            url: Mutex::new(String::new()),
             error: Mutex::new(String::new()),
             started: Mutex::new(false),
             stopping: AtomicBool::new(false),
@@ -249,7 +247,6 @@ pub fn start(app: AppHandle, lan: Arc<LanRemote>) {
             *lock(&lan.started) = false;
             return;
         };
-        *lock(&lan.url) = format!("http://{host}:{PORT}/");
         lock(&lan.error).clear();
         *lock(&lan.listening) = true;
         log::info!("remote: listening on {host}:{PORT}");
@@ -272,7 +269,6 @@ pub fn start(app: AppHandle, lan: Arc<LanRemote>) {
             });
         }
         *lock(&lan.listening) = false;
-        lock(&lan.url).clear();
         *lock(&lan.started) = false;
         log::info!("remote: stopped");
     });

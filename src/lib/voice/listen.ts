@@ -63,12 +63,12 @@ function windowsMessage(access: ListenAccess): string | null {
   }
 }
 
-export function accessMessage(access: ListenAccess, windows = onWindows()): string | null {
+export function accessMessage(access: ListenAccess, windows = onWindows(), systemSpeech = true): string | null {
   if (windows) return windowsMessage(access);
   if (access.microphone === "denied") {
     return t("macOS blocked the microphone. In System Settings → Privacy & Security → Microphone, turn on Church Studio.");
   }
-  if (access.speech === "denied") {
+  if (systemSpeech && access.speech === "denied") {
     return t("macOS blocked Speech Recognition. In System Settings → Privacy & Security → Speech Recognition, turn on Church Studio.");
   }
   return null;
@@ -89,14 +89,14 @@ export function nativeErrorKind(text: string, otherwise: ListenErrorKind = "fail
 }
 
 /** Ask for (macOS) or check (Windows) the microphone before listening. Null when it may be used. */
-export async function prepareListening(): Promise<{ message: string; kind: ListenErrorKind } | null> {
+export async function prepareListening(systemSpeech = true): Promise<{ message: string; kind: ListenErrorKind } | null> {
   if (!isDesktop()) return null;
   try {
-    const access = await invoke<ListenAccess>("request_listen_access");
-    const message = accessMessage(access);
+    const access = await invoke<ListenAccess>("request_listen_access", { systemSpeech });
+    const message = accessMessage(access, onWindows(), systemSpeech);
     if (!message) return null;
     const missing = access.microphone === "none";
-    fixPane = missing ? "sound" : "microphone";
+    fixPane = missing ? "sound" : systemSpeech && access.microphone !== "denied" && access.speech === "denied" ? "speech" : "microphone";
     return { message, kind: missing ? "no-mic" : "denied" };
   } catch (error) {
     return { message: error instanceof Error ? error.message : String(error), kind: "denied" };

@@ -1,33 +1,37 @@
 import { describe, expect, it } from "vitest";
-import { findSongRequest, hymnRequest, parseHymn, parseSongMatches, parseSongSuggestions, songSelectUrl, suggestSongsRequest, wordsAreFree } from "./songs";
+import { findSongRequest, librarySongForMatch, parseSongMatches, parseSongSuggestions, songSelectUrl, suggestSongsRequest, type SongMatch } from "./songs";
 import { emptyAiSettings } from "./summarize";
 
 const settings = { ...emptyAiSettings(), key: "k" };
 
 describe("songs with the church's own AI", () => {
-  it("asks for matches and reads them, never more than five", () => {
-    expect(JSON.parse(findSongRequest(settings, "the one about the cornerstone").body).messages[0].content).toContain("cornerstone");
-    const answer = '```json\n{"songs":[{"title":"Amazing Grace","authors":"John Newton","year":1779,"ccli":"22025","copyright":"","publicDomain":true,"firstLine":"Amazing grace, how sweet the sound"},{"title":""},{"title":"Cornerstone","authors":"Edward Mote, Reuben Morgan","year":2011,"ccli":6158927,"copyright":"2011 Hillsong","publicDomain":false}]}\n```';
-    const songs = parseSongMatches(answer);
-    expect(songs.map((song) => song.title)).toEqual(["Amazing Grace", "Cornerstone"]);
-    expect(songs[1]).toMatchObject({ ccli: "6158927", publicDomain: false, year: 2011 });
+  it("asks for overviews and reads at most five distinct matches", () => {
+    const request = findSongRequest(settings, "a song about the harbor");
+    expect(JSON.parse(request.body).messages[0].content).toContain("harbor");
+    expect(request.body).toContain("overview");
+    const answer = JSON.stringify({ songs: [
+      { title: "Harbor Lights", authors: "Test Writer", year: 2009, ccli: "12345", overview: "A song about finding direction." },
+      { title: "Harbor Lights", ccli: 12345 },
+      { title: "" },
+      ...Array.from({ length: 5 }, (_, i) => ({ title: `Song ${i + 1}` })),
+    ] });
+    const songs = parseSongMatches(`\`\`\`json\n${answer}\n\`\`\``);
+    expect(songs.map((song) => song.title)).toEqual(["Harbor Lights", "Song 1", "Song 2", "Song 3", "Song 4"]);
+    expect(songs[0]).toMatchObject({ ccli: "12345", year: 2009, overview: "A song about finding direction." });
+    expect(parseSongMatches('{"songs":[]}')).toEqual([]);
     expect(() => parseSongMatches("no idea")).toThrow();
   });
 
-  it("writes words out only for songs old enough and called public domain", () => {
-    const now = new Date("2026-10-23");
-    expect(wordsAreFree({ publicDomain: true, year: 1779, copyright: "" }, now)).toBe(true);
-    expect(wordsAreFree({ publicDomain: true, year: 1930, copyright: "" }, now)).toBe(true);
-    expect(wordsAreFree({ publicDomain: true, year: 1931, copyright: "" }, now)).toBe(false);
-    expect(wordsAreFree({ publicDomain: true, year: 0, copyright: "" }, now)).toBe(false);
-    expect(wordsAreFree({ publicDomain: false, year: 1779, copyright: "" }, now)).toBe(false);
-    expect(wordsAreFree({ publicDomain: true, year: 1779, copyright: "2006 worshiptogether.com songs" }, now)).toBe(false);
-  });
-
-  it("reads a hymn's words and respects a refusal", () => {
-    expect(JSON.parse(hymnRequest(settings, { title: "Amazing Grace", authors: "John Newton", year: 1779 }).body).messages[0].content).toContain("Published: 1779");
-    expect(parseHymn("```\nVerse 1\nAmazing grace\n```")).toBe("Verse 1\nAmazing grace");
-    expect(() => parseHymn("NOT AVAILABLE")).toThrow(/SongSelect/);
+  it("selects the saved version by CCLI number or unambiguous credit", () => {
+    const title = "Harbor Lights";
+    const first = { id: "first", title, author: "Writer One", ccli: "123", sections: [] };
+    const second = { id: "second", title, author: "Writer Two", ccli: "456", sections: [] };
+    const saved = [first, second];
+    const match: SongMatch = { title, authors: "", ccli: "", year: 0, copyright: "", overview: "" };
+    expect(librarySongForMatch(saved, { ...match, ccli: "456" })).toBe(second);
+    expect(librarySongForMatch(saved, { ...match, title: "Hárbor lights!", authors: "Writer One" })).toBe(first);
+    expect(librarySongForMatch(saved, { ...match, ccli: "789", authors: "Writer One" })).toBeUndefined();
+    expect(librarySongForMatch(saved, match)).toBeUndefined();
   });
 
   it("numbers the library for suggestions and keeps only real picks", () => {

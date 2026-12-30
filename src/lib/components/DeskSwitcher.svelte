@@ -53,7 +53,6 @@
   $effect(() => {
     if (session.entitled("audience")) audienceRoom.resume();
   });
-  const deskLabel = $derived(waiting ? `${current.label} · ${t("Audience: {n} waiting", { n: waiting })}` : current.label);
 </script>
 
 {#snippet deskChoices(close: (() => void) | null)}
@@ -74,6 +73,22 @@
   {/each}
 {/snippet}
 
+{#snippet games()}
+  <button
+    type="button"
+    class="games-launch"
+    class:on={audienceRoom.open}
+    aria-label={waiting ? `${t("Games & polls")} · ${t("{n} waiting for you", { n: waiting })}` : t("Games & polls")}
+    aria-expanded={audienceRoom.open}
+    data-tip={t("Games, polls, Q&A and prayer requests")}
+    onclick={() => audienceRoom.open ? audienceRoom.hide() : audienceRoom.show()}
+  >
+    <Icon name="users" size={16} />
+    <span class="name">{t("Games & polls")}</span>
+    {#if waiting}<span class="count" aria-hidden="true">{waiting > 99 ? "99+" : waiting}</span>{/if}
+  </button>
+{/snippet}
+
 {#snippet drawers(close: (() => void) | null)}
   <button
     type="button"
@@ -85,24 +100,6 @@
   >
     <Icon name="stage" size={16} />
     <span class:name={!close}>{close ? t("Design studio") : t("Studio")}</span>
-  </button>
-  <button
-    type="button"
-    role={close ? "menuitemcheckbox" : undefined}
-    class:on={!close && audienceRoom.open}
-    aria-label={waiting ? t("Audience: {n} waiting", { n: waiting }) : t("Audience")}
-    aria-checked={close ? audienceRoom.open : undefined}
-    aria-pressed={close ? undefined : audienceRoom.open}
-    data-tip={t("Audience: live Q&A, quizzes, Bible games and polls on people's phones")}
-    onclick={() => {
-      if (audienceRoom.open) audienceRoom.hide();
-      else audienceRoom.show();
-      close?.();
-    }}
-  >
-    <Icon name="users" size={16} />
-    <span class:name={!close}>{t("Audience")}</span>
-    {#if waiting}<span class="count" aria-hidden="true">{waiting > 99 ? "99+" : waiting}</span>{/if}
   </button>
   {#if isDesktop()}
     <button
@@ -138,10 +135,9 @@
 
 <nav class="desk-switch" class:compact aria-label={t("Desk")}>
   {#if collapsed}
-    <ToolMenu label={deskLabel} tip={t("Desk")} className="desk-btn ghost desk-picker" align="left">
+    <ToolMenu label={current.label} tip={t("Desk")} className="desk-btn ghost desk-picker" align="left">
       {#snippet trigger()}
         {current.name}
-        {#if waiting}<span class="dot" aria-hidden="true"></span>{/if}
         <Icon name="chevron-down" size={13} />
       {/snippet}
       {#snippet children(close)}
@@ -154,11 +150,13 @@
         {/if}
       {/snippet}
     </ToolMenu>
+    <div class="group">{@render games()}</div>
   {:else}
     <div class="group" role="group" aria-label={t("Desk")}>
       {@render deskChoices(null)}
     </div>
     <div class="group" role="group" aria-label={t("Open beside the desk")}>
+      {@render games()}
       {@render drawers(null)}
     </div>
     {#if cloud}
@@ -191,6 +189,9 @@
   .dot.bad { background: #ff6b4a; }
   @keyframes pulse { 50% { opacity: 0.3; } }
   @media (prefers-reduced-motion: reduce) { .dot.busy { animation: none; } }
+  @container desk (min-width: 1020px) {
+    .games-launch .name { display: inline; }
+  }
   /* Plenty of room: every name. */
   @container desk (min-width: 1720px) {
     .name { display: inline; }

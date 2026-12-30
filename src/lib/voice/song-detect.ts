@@ -1,6 +1,5 @@
 import type { Song } from "../domain/types";
 import { clampScreen } from "../domain/song-screens";
-import { normalizeSpeech } from "./detect";
 
 // Song detection: match what the room sings against the lyrics of saved songs.
 // Lyrics repeat and recognizers mishear singing, so a match needs several sung words, in order,
@@ -22,8 +21,8 @@ export type SungPhraseMatch = SungMatch & { phrase: string };
 const FILLER = new Set(["a", "an", "the", "and", "oh", "o", "ah", "uh", "um", "la", "na", "yeah", "hey", "to", "of", "in"]);
 
 function words(text: string): string[] {
-  return normalizeSpeech(text)
-    .split(" ")
+  return text.normalize("NFC").toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
     .filter((word) => word.length > 1 && !FILLER.has(word));
 }
 
@@ -42,7 +41,7 @@ export function buildSongIndex(songs: Song[]): SongIndex {
   for (const song of songs) {
     for (const section of song.sections) {
       const sectionWords = words(section.lines.join(" "));
-      if (sectionWords.length < 3) continue;
+      if (sectionWords.length < 2) continue;
       const at = entries.length;
       const stems = sectionWords.map(stem);
       entries.push({ songId: song.id, sectionId: section.id, label: `${song.title} — ${section.label}`, words: sectionWords, stems });
@@ -87,7 +86,7 @@ function align(needle: string[], needleStems: string[], hay: string[], hayStems:
  */
 export function matchSung(heard: string, index: SongIndex, current: string | null = null): SungMatch | null {
   const needle = words(heard).slice(-10);
-  if (needle.length < 3 || index.entries.length === 0) return null;
+  if (needle.length < (current ? 2 : 3) || index.entries.length === 0) return null;
   const key = `${current ?? ""}|${needle.join(" ")}`;
   const remembered = lastSung.get(index);
   if (remembered?.key === key) return remembered.match;
@@ -114,7 +113,10 @@ function findSung(needle: string[], index: SongIndex, current: string | null): S
   for (const [at, count] of counts) {
     if (count < need) continue;
     const entry = index.entries[at]!;
-    const aligned = align(needle, needleStems, entry.words, entry.stems);
+    // Two exact adjacent words can follow the chosen song, but are too little to discover one.
+    const short = needle.length === 2 && entry.songId === current && needle.some((word) => word.length >= 4)
+      && entry.words.some((word, n) => word === needle[0] && entry.words[n + 1] === needle[1]);
+    const aligned = short ? { hits: 2, span: 2 } : align(needle, needleStems, entry.words, entry.stems);
     if (!aligned) continue;
     const value = score(aligned.hits, aligned.span, entry.songId);
     if (!best || value > best.value) {

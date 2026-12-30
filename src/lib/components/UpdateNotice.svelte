@@ -1,7 +1,9 @@
 <script lang="ts">
   import { fly } from "../ui/motion";
   import { session } from "../app/session.svelte";
+  import { SITE_URL } from "../domain/billing";
   import { t } from "../i18n/core";
+  import { openExternal } from "../platform/runtime";
   import Icon from "./Icon.svelte";
 
   // An update is ready: a quiet note in the corner of the desk, never a dialog in the middle of a
@@ -13,13 +15,14 @@
 </script>
 
 {#if update}
-  <div class="update" role="status" aria-live="polite" transition:fly={{ y: 10, duration: 180 }}>
+  <div class="update" class:failed={!!error} role="status" aria-live="polite" transition:fly={{ y: 10, duration: 180 }}>
     <span class="badge"><Icon name="download" size={15} /></span>
     <div class="copy">
       <strong>{t("Church Studio {version} is ready", { version: update.version })}</strong>
-      <span>{error || highlight || t("Install it after the service; Church Studio restarts.")}</span>
+      <span>{session.updateProgress || error || highlight || t("Install it after the service; Church Studio restarts.")}</span>
     </div>
-    <button type="button" class="act primary" disabled={session.updateBusy} onclick={async () => { error = await session.installUpdate(); }}>{session.updateBusy ? t("Installing…") : t("Install and restart")}</button>
+    <button type="button" class="act primary" disabled={session.updateBusy || session.updateChecking} onclick={async () => { error = ""; error = await session.installUpdate(); }}>{session.updateBusy ? t("Updating…") : t("Install and restart")}</button>
+    {#if error}<button type="button" class="act" onclick={() => void openExternal(`${SITE_URL}/#download`)}>{t("Download installer")}</button>{/if}
     <button type="button" class="act" onclick={() => session.dismissUpdate()}>{t("Later")}</button>
   </div>
 {/if}
@@ -42,6 +45,9 @@
   .copy { display: grid; gap: 1px; min-width: 0; flex: 1; }
   .copy strong { font-size: 13px; font-weight: 700; }
   .copy span { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .failed { flex-wrap: wrap; }
+  .failed .copy { flex-basis: calc(100% - 40px); }
+  .failed .copy span { white-space: normal; overflow-wrap: anywhere; }
   .act { flex: none; height: 30px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); color: var(--ink); font: inherit; font-size: 12px; font-weight: 650; }
   .act:hover { border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); }
   .act.primary { border-color: transparent; background: var(--accent); color: var(--on-accent); }

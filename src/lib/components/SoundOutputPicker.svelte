@@ -4,6 +4,7 @@
   import { session } from "../app/session.svelte";
   import { isRoomOutput, TRANSPORT_LABELS } from "../audio/outputs";
   import { computerOs } from "../platform/os";
+  import { isDesktop } from "../platform/runtime";
   import { t } from "../i18n/core";
 
   // Where the congregation hears Church Studio: Automatic (the room's sound system when one is
@@ -15,6 +16,7 @@
   let note = $state("");
   const desktop = $derived(session.roomOutputs.length > 0);
   const audio = $derived(session.workspace.audio);
+  const outputs = $derived([...session.roomOutputs].sort((a, b) => Number(a.transport === "built-in") - Number(b.transport === "built-in")));
   const decision = $derived(session.roomOutput);
   /** Where the sound goes now: the computer's output on a Mac, the routed one elsewhere. */
   const active = $derived(session.canSetRoomOutput ? session.roomOutputs.find((output) => output.isDefault) ?? null : (decision?.output ?? null));
@@ -28,8 +30,12 @@
   });
 
   onMount(() => {
-    if (session.roomOutputs.length) void session.checkRoomOutputs();
-    else void session.loadAudioOutputs();
+    const devices = navigator.mediaDevices;
+    const refresh = () => void session.loadAudioOutputs();
+    if (isDesktop()) void session.checkRoomOutputs();
+    refresh();
+    devices?.addEventListener("devicechange", refresh);
+    return () => devices?.removeEventListener("devicechange", refresh);
   });
 </script>
 
@@ -37,7 +43,7 @@
   {#if desktop}
     <select aria-label={t("Sound output")} value={audio.audience === "auto" || !session.roomOutputs.some((output) => output.id === audio.audience) ? "auto" : audio.audience} onchange={(event) => void session.setRoomOutput(event.currentTarget.value)}>
       <option value="auto">{decision?.output && audio.audience === "auto" ? t("Automatic: {name}", { name: decision.output.name }) : t("Automatic")}</option>
-      {#each session.roomOutputs as output (output.id)}
+      {#each outputs as output (output.id)}
         <option value={output.id}>{output.name} · {t(TRANSPORT_LABELS[output.transport])}</option>
       {/each}
     </select>

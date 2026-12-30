@@ -129,7 +129,7 @@ class AudienceRoom {
   };
 
   /** Which tab the panel shows (kept here, so the desk can open it on the right one). */
-  tab = $state<"questions" | "prayer" | "games" | "pick">("questions");
+  tab = $state<"questions" | "prayer" | "games" | "pick">("games");
 
   /** The panel, on one tab. */
   showTab = (tab: "questions" | "prayer" | "games" | "pick") => {
@@ -144,6 +144,7 @@ class AudienceRoom {
 
   /** Open a room named after the church. */
   start = async (): Promise<void> => {
+    if (this.current || this.busy) return;
     this.busy = true;
     this.error = "";
     const answer = await serverCall<Saved>("/v1/rooms", { name: session.workspace.churchName || t("Church") });
@@ -171,6 +172,12 @@ class AudienceRoom {
     this.stopWatching = null;
     this.sharing = false;
     clearInterval(this.beatTimer);
+    if (this.playing?.game.kind === "quiz") this.saveReport();
+    this.playing = null;
+    this.takeGameOff();
+    const source = `room:${saved.code}:`;
+    if (session.live.program.sourceId?.startsWith(source)) session.clear();
+    if (session.live.preview.sourceId?.startsWith(source)) session.previewModel(emptyModel(session.theme()), null);
     this.save(null);
     this.view = null;
     clearTimeout(this.timer);
@@ -227,6 +234,7 @@ class AudienceRoom {
     const saved = this.current;
     if (!saved) return;
     const answer = await serverCall<HostView>(`/v1/rooms/${saved.code}/host`, { hostKey: saved.hostKey });
+    if (this.current !== saved) return;
     if (answer.ok) {
       this.view = answer.data;
       this.error = "";
@@ -245,7 +253,7 @@ class AudienceRoom {
   };
 
   /** The join QR code on Preview, ready to send LIVE. */
-  qrOnPreview = (caption = t("Scan to ask a question")) => {
+  qrOnPreview = (caption = t("Scan to join")) => {
     const saved = this.current;
     if (!saved) return;
     // The code, in big boxes, for the back rows: type it in at the short address instead of scanning.
@@ -568,8 +576,9 @@ class AudienceRoom {
   screenStage = $state<GameStage | null>(null);
   /** Each step of the game goes to the screen as it happens (otherwise the buttons put it on Preview). */
   follow = $state(readPrefs().follow);
-  /** Music and sound effects on the audience screen. */
+  /** Music and sound effects for the audience. */
   sounds = $state(readPrefs().sounds);
+  soundOnTv = $state(readPrefs().soundOnTv);
   /** The style of the game music. */
   musicStyle = $state<MusicStyle>(readPrefs().musicStyle);
   /** Games played lately, newest first (their ids), for the Games tab's Recently played. */
@@ -643,6 +652,11 @@ class AudienceRoom {
     void this.refreshScreen();
   };
 
+  setSoundOnTv = (on: boolean) => {
+    this.soundOnTv = on;
+    this.savePrefs();
+  };
+
   setMusicStyle = (style: MusicStyle) => {
     this.musicStyle = style;
     this.savePrefs();
@@ -665,6 +679,7 @@ class AudienceRoom {
     const { GameSound } = await import("../game/sounds");
     if (this.hearing !== style) return;
     this.sampler = new GameSound();
+    this.sampler.setOutput(session.workspace.audio.outputId);
     this.sampler.setStyle(style);
     this.sampler.play("question");
     this.samplerTimer = setTimeout(() => {
@@ -685,7 +700,7 @@ class AudienceRoom {
   };
 
   private savePrefs() {
-    writePrefs({ follow: this.follow, sounds: this.sounds, ready: this.ready, auto: this.auto, teams: this.teams, musicStyle: this.musicStyle });
+    writePrefs({ follow: this.follow, sounds: this.sounds, soundOnTv: this.soundOnTv, ready: this.ready, auto: this.auto, teams: this.teams, musicStyle: this.musicStyle });
   }
 
   private get screenId(): string {
@@ -823,16 +838,16 @@ function writeRecent(ids: string[]) {
   }
 }
 
-type GamePrefs = { follow: boolean; sounds: boolean; ready: boolean; auto: boolean; teams: number; musicStyle: MusicStyle };
+type GamePrefs = { follow: boolean; sounds: boolean; soundOnTv: boolean; ready: boolean; auto: boolean; teams: number; musicStyle: MusicStyle };
 
 function readPrefs(): GamePrefs {
   try {
     const saved = JSON.parse(localStorage.getItem(GAME_PREFS) ?? "null") as Partial<Record<keyof GamePrefs, unknown>> | null;
     const teams = Math.round(Number(saved?.teams) || 0);
     // Running by itself is the default: a quiz moves on like a game show unless the operator wants to press Next.
-    return { follow: saved?.follow !== false, sounds: saved?.sounds !== false, ready: saved?.ready !== false, auto: saved?.auto !== false, teams: teams >= 2 && teams <= MOST_TEAMS ? teams : 0, musicStyle: sanitizeMusicStyle(saved?.musicStyle) };
+    return { follow: saved?.follow !== false, sounds: saved?.sounds !== false, soundOnTv: saved?.soundOnTv === true, ready: saved?.ready !== false, auto: saved?.auto !== false, teams: teams >= 2 && teams <= MOST_TEAMS ? teams : 0, musicStyle: sanitizeMusicStyle(saved?.musicStyle) };
   } catch {
-    return { follow: true, sounds: true, ready: true, auto: true, teams: 0, musicStyle: "classic" };
+    return { follow: true, sounds: true, soundOnTv: false, ready: true, auto: true, teams: 0, musicStyle: "classic" };
   }
 }
 

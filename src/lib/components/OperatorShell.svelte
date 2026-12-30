@@ -3,6 +3,7 @@
   import Paywall from "./Paywall.svelte";
   import Toast from "./Toast.svelte";
   import { audienceRoom } from "../app/rooms.svelte";
+  import { wifiDisplay } from "../app/wifi-display.svelte";
   import { pictures } from "../app/pictures.svelte";
   import UpdateNotice from "./UpdateNotice.svelte";
   import StatusLine from "./StatusLine.svelte";
@@ -30,6 +31,10 @@
 
   const production = $derived(session.workspace.appearance.desk === "obs" && session.entitled("production"));
   const conductor = $derived(session.workspace.appearance.desk === "conductor");
+  const game = $derived(session.controlsAudience && audienceRoom.sounds && audienceRoom.gameOnScreen && audienceRoom.screenStage !== null && !wifiDisplay.playsGameSound
+    ? session.live.program.model.game ?? null
+    : null);
+  const gameControls = $derived(audienceRoom.open && audienceRoom.tab === "games");
   let presenterBarHeight = $state(0);
 
   // The desk's language: its lines are loaded first and the desk switches once they are here, so it
@@ -234,6 +239,11 @@
 <svelte:window onkeydown={onKeyDown} />
 
 {#if session.ready}
+  {#if gameControls || audienceRoom.playing || game?.sounds}
+    {#await import("./game/GameAudio.svelte") then { default: GameAudio }}
+      <GameAudio data={game} outputId={session.workspace.audio.outputId} prepare={gameControls && audienceRoom.sounds && !wifiDisplay.playsGameSound} />
+    {/await}
+  {/if}
   <div class="app pb-app" class:docked={audienceRoom.open || pictures.open} style:--desk-bar-height={!production && !conductor && presenterBarHeight ? `${presenterBarHeight}px` : undefined}>
     <!-- The Production Desk is a Premium feature: on Free (or after a trial) the Presenter Desk shows. -->
     {#if production}

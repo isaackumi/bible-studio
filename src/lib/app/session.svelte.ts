@@ -1,3 +1,4 @@
+import type { Update } from "@tauri-apps/plugin-updater";
 import type { CloudSync } from "./cloud.svelte";
 import { noteSongUse } from "../domain/song-usage";
 import { guessUiLanguage, t, tn } from "../i18n/core";
@@ -159,7 +160,6 @@ import { readZip } from "../domain/zip";
 import { dropToFree, redeemCode, sanitizeProfile, validEmail, FREE_LISTEN_MINUTES, listenAllowance, planIncludes, TRIAL_DAYS, type PlanFeature, type PlanId } from "../domain/plans";
 import { sanitizeSongPacks, type SongPack } from "../domain/song-packs";
 import { cleanCcli, cleanFolder, creditFor, lyricsFor, sanitizeFolderNames, sanitizeSong, songError, songFromFile } from "../domain/song";
-import type { SongMatch } from "../ai/songs";
 import { AiAssistant, sermonText } from "./ai-assistant";
 import { ServiceChecks } from "./service-checks.svelte";
 import { webTarget } from "../domain/web";
@@ -215,7 +215,7 @@ import { MOST_REPORTS, type GameReport } from "../domain/game-report";
 import { createDeck, deckFromPageImages, deckItem, deckPageText, deckSource, sanitizeDeck, stepDeckPage, type SlideDeck } from "../domain/decks";
 import { sanitizeAlert, withAlert } from "../domain/overlays";
 import { dataUrlToBlob, exportThemePackage, readThemePackage, themePackageFileName } from "../domain/theme-package";
-import { controlTimers, createTimer, presentTimer, timerDisplay, timerFromPaint, timersIn, type TimerAction } from "../domain/timer";
+import { controlTimers, createTimer, presentTimer, timerDisplay, timerFromPaint, timersIn, type TimerAction, type TimerSpec } from "../domain/timer";
 import {
   parseVoiceCommand,
   sanitizeVoiceSettings,
@@ -497,7 +497,7 @@ class Session {
   /** Every Preview/Program write keeps camera feeds and the audience standby list in step. */
   set live(next: LiveState) {
     // An active alert, and the overlays that are on, ride on every Program frame.
-    const model = this.withScreenOverlays(withAlert(next.program.model, this.alert));
+    const model = this.withScreenOverlays(withAlert(next.program.model, this.alert), next.program.sourceId);
     this.#live = model === next.program.model ? next : { ...next, program: { ...next.program, model } };
     this.noteGoneLive(next.program.model);
     this.noteSongLive(next.program.sourceId);
@@ -1919,8 +1919,7 @@ class Session {
     const now = Date.now();
     const endsAt = serviceAt > now + 60_000 && serviceAt - now < 4 * 60 * 60_000 ? serviceAt : now + Math.max(1, minutes) * 60_000;
     const timer = { ...createTimer({ name: t("Service starts in"), mode: "target", targetAt: endsAt, label: t("Service starts in"), warningMs: 60_000 }), running: true };
-    const theme = { ...this.theme(), fontSize: this.workspace.countdownSize };
-    this.previewModel(presentTimer(timer, theme, now), "countdown:walk-in");
+    this.previewServiceTimer(timer, "countdown:walk-in");
     await this.take();
     // After the take (which fades walk-in music), so the music starts fresh.
     this.backingSongId = null;
@@ -3136,7 +3135,10 @@ class Session {
     this.micWarning = null;
     this.micAlertClosed = false;
     this.voice = { ...this.voice, status: "starting", error: null, heard: "", hearing: false, level: 0, message: t("Starting the microphone…") };
-    const blocked = await prepareListening();
+    const engine = this.workspace.voice.engine ?? "system";
+    const cloudKey = engine === "elevenlabs" || engine === "deepgram" ? this.workspace.voice.speechKeys?.[engine] : undefined;
+    const local = engine === "accurate" || engine === "parakeet" ? engine : "system";
+    const blocked = await prepareListening(!cloudKey && local === "system");
     if (this.voice.status !== "starting") return;
     if (blocked) {
       this.voice = { ...this.voice, status: "error", error: blocked.kind, message: blocked.message };
@@ -3199,16 +3201,13 @@ class Session {
     };
     noteListened();
     const filter = this.workspace.voice.noiseFilter ?? "off";
-    const engine = this.workspace.voice.engine ?? "system";
     const words = expectedWords(this.workspace.voice.words ?? []);
     // A speech service the church has its own key for: the same in the app and in a browser.
-    const cloudKey = engine === "elevenlabs" || engine === "deepgram" ? this.workspace.voice.speechKeys?.[engine] : undefined;
     if ((engine === "elevenlabs" || engine === "deepgram") && cloudKey) {
       this.stopVoiceEngine = startCloudListening(handlers, { service: engine, key: cloudKey, words, filter });
       this.watchForSilence(this.stopVoiceEngine, () => soundReached);
       return;
     }
-    const local = engine === "accurate" || engine === "parakeet" ? engine : "system";
     // Keep a recording of what the recognizer hears, and what it understood (Settings › Audio & voice).
     if (isDesktop() && this.workspace.voice.keepRecording) await this.startListeningRecording(local);
     await this.resolveMicrophone();
@@ -4274,6 +4273,32 @@ class Session {
     this.persistSoon();
   };
 
+  /** Use the Service timer look for slides as well as overlays. */
+  previewServiceTimer = (timer: TimerSpec, source = "service-timer") => {
+    const look = this.countdownOverlay();
+    const base = this.theme();
+    const asset = this.media.find((entry) => entry.id === look?.assetId);
+    const background = asset?.kind === "image" || asset?.kind === "video"
+      ? { type: asset.kind, assetId: asset.id } as const
+      : look?.fill === "color" ? { type: "color", color: look.backgroundColor ?? look.color } as const : base.background;
+    const sizes = { s: 72, m: this.workspace.countdownSize, l: 280, xl: 360 };
+    const fontSize = look ? sizes[look.size] : this.workspace.countdownSize;
+    const theme: Theme = {
+      ...base,
+      background,
+      fontSize,
+      color: look?.timeColor ?? base.color,
+      effects: { ...base.effects, bold: look?.bold !== false },
+      reference: { ...base.reference, show: look?.showLabel !== false, color: look?.labelColor ?? base.reference.color },
+    };
+    const model = presentTimer({ ...timer, running: timer.mode === "target" || timer.running, label: look?.text.trim() || timer.label }, theme, Date.now());
+    this.previewModel(this.withBackdrop({
+      ...model,
+      theme,
+      backgroundImageUrl: background.type === "image" ? this.mediaSrc(background.assetId) : null,
+    }), source);
+  };
+
   /**
    * A full-screen countdown on Preview (LIVE shows it): to the end of the running section, or of
    * `sectionId`; before the service begins, to its start time.
@@ -4297,8 +4322,7 @@ class Session {
       target = { name: t("Service starts in"), at: start };
     }
     const timer = { ...createTimer({ name: target.name, mode: "target", targetAt: target.at, label: target.name, warningMs: 5 * 60_000 }), running: true };
-    const theme = { ...this.theme(), fontSize: this.workspace.countdownSize };
-    this.previewModel(presentTimer(timer, theme, Date.now()), `countdown:${running ?? "start"}`);
+    this.previewServiceTimer(timer, `countdown:${running ?? "start"}`);
     this.message = t("{name} countdown is on Preview. LIVE shows it full screen.", { name: target.name });
   };
 
@@ -5893,7 +5917,6 @@ class Session {
   generateSlides = (input: Parameters<AiAssistant["generateSlides"]>[0]) => this.assistant.generateSlides(input);
   aiModels = () => this.assistant.models();
   findSongsWithAi = (query: string) => this.assistant.findSongs(query);
-  hymnWithAi = (match: SongMatch, folder: string) => this.assistant.hymn(match, folder);
   suggestSongsWithAi = (input: { title: string; notes: string }) => this.assistant.suggestSongs(input);
   makeGameWithAi = (input: Parameters<AiAssistant["makeGame"]>[0]) => this.assistant.makeGame(input);
   sermonText = sermonText;
@@ -7571,18 +7594,45 @@ class Session {
   availableUpdate = $state<{ version: string; notes: string } | null>(null);
   /** The operator chose Later for this version: the desk stops offering it until next start. */
   updateDismissed = $state<string | null>(null);
+  updateChecking = $state(false);
   updateBusy = $state(false);
-  private pendingUpdate: { version: string; downloadAndInstall: () => Promise<void> } | null = null;
+  updateProgress = $state("");
+  private pendingUpdate: Update | null = null;
+  private updateCheck: Promise<Update | null> | null = null;
+  private lastUpdateCheck = 0;
+
+  private async readUpdate(): Promise<Update | null> {
+    const { check } = await import("@tauri-apps/plugin-updater");
+    return check({ timeout: 30_000, headers: { "Cache-Control": "no-cache" } });
+  }
+
+  private keepUpdate(update: Update | null) {
+    const old = this.pendingUpdate;
+    this.pendingUpdate = update;
+    this.availableUpdate = update ? { version: update.version, notes: update.body ?? "" } : null;
+    if (old && old !== update) void old.close().catch(() => {});
+  }
+
+  private async refreshUpdate(): Promise<Update | null> {
+    this.updateChecking = true;
+    this.lastUpdateCheck = Date.now();
+    try {
+      const update = await this.readUpdate();
+      this.keepUpdate(update);
+      return update;
+    } finally {
+      this.updateChecking = false;
+      this.updateCheck = null;
+    }
+  }
 
   /** Ask the release feed. Returns what to show (quiet checks show nothing when up to date). */
   checkForUpdate = async (quiet = false): Promise<string> => {
-    if (!this.desktop()) return "";
+    if (!this.desktop() || this.updateBusy) return "";
     try {
-      const { check } = await import("@tauri-apps/plugin-updater");
-      const update = await check();
+      const update = await (this.updateCheck ??= this.refreshUpdate());
       if (!update) return quiet ? "" : t("You have the latest version.");
-      this.pendingUpdate = update;
-      this.availableUpdate = { version: update.version, notes: update.body ?? "" };
+      if (!quiet) this.updateDismissed = null;
       return t("Church Studio {version} is ready. Install it after the service.", { version: update.version });
     } catch (error) {
       return quiet ? "" : `${t("Updates could not be checked.")} ${error instanceof Error ? error.message : String(error)}`;
@@ -7783,29 +7833,48 @@ class Session {
 
   /** Install the waiting update and restart. Returns an error to show, or never returns (restart). */
   installUpdate = async (): Promise<string> => {
-    if (!this.pendingUpdate) return "";
+    const pending = this.pendingUpdate;
+    if (!pending || this.updateBusy || this.updateChecking) return "";
     if (this.output.online && this.live.program.model.layout !== "empty") {
       return t("Something is live on the audience screen. Clear it, then install, so the screen does not go dark mid-service.");
     }
     this.updateBusy = true;
+    this.updateProgress = t("Preparing update…");
+    const install = async (update: Update) => {
+      this.updateProgress = t("Connecting to the update server…");
+      let received = 0;
+      let total = 0;
+      await update.downloadAndInstall((event) => {
+        if (event.event === "Started") {
+          total = event.data.contentLength ?? 0;
+          this.updateProgress = t("Downloading update…");
+        } else if (event.event === "Progress") {
+          received += event.data.chunkLength;
+          this.updateProgress = total > 0
+            ? t("Downloading update · {percent}%", { percent: Math.min(100, Math.floor(received / total * 100)) })
+            : t("Downloaded {size} MB", { size: (received / 1_000_000).toFixed(1) });
+        } else {
+          this.updateProgress = computerOs() === "windows" ? t("Opening the Windows installer…") : t("Installing…");
+        }
+      }, { timeout: 15 * 60_000 });
+    };
     try {
       await this.flushSave();
-      await this.pendingUpdate.downloadAndInstall().catch(async (error: unknown) => {
-        // A newer release came out since the check (its file is gone): ask again and take that one.
+      await install(pending).catch(async (error: unknown) => {
         if (!/404/.test(error instanceof Error ? error.message : String(error))) throw error;
-        const { check } = await import("@tauri-apps/plugin-updater");
-        const fresh = await check();
+        const fresh = await this.readUpdate();
+        this.keepUpdate(fresh);
         if (!fresh) throw error;
-        this.pendingUpdate = fresh;
-        this.availableUpdate = { version: fresh.version, notes: fresh.body ?? "" };
-        await fresh.downloadAndInstall();
+        await install(fresh);
       });
       const { relaunch } = await import("@tauri-apps/plugin-process");
       await relaunch();
       return "";
     } catch (error) {
-      this.updateBusy = false;
       return `${t("The update could not be installed.")} ${error instanceof Error ? error.message : String(error)}`;
+    } finally {
+      this.updateBusy = false;
+      this.updateProgress = "";
     }
   };
 
@@ -7817,6 +7886,10 @@ class Session {
     if (!this.desktop() || typeof window === "undefined") return;
     setTimeout(() => void this.checkForUpdate(true), 30_000);
     this.every(6 * 60 * 60_000, () => void this.checkForUpdate(true));
+    window.addEventListener("online", () => void this.checkForUpdate(true));
+    window.addEventListener("focus", () => {
+      if (Date.now() - this.lastUpdateCheck > 15 * 60_000) void this.checkForUpdate(true);
+    });
   }
 
   // What's new: this version's highlights, once, the first time it opens after an update. The
@@ -8386,8 +8459,10 @@ class Session {
   };
 
   /** Overlays that are on, stamped onto a Program frame (the same object back when nothing changes). */
-  private withScreenOverlays = (model: PresentationModel): PresentationModel => {
-    const painted = [...paintOverlays(this.workspace?.overlays ?? [], (id) => this.mediaSrc(id), this.service ? this.screenCountdown() : null), ...slideOverlays(model, this.slideCountdown, this.slideBanner)];
+  private withScreenOverlays = (model: PresentationModel, sourceId: string | null | undefined): PresentationModel => {
+    const overlays = this.workspace?.overlays ?? [];
+    const useTimerSlide = model.layout === "timer" && (sourceId === "service-timer" || sourceId?.startsWith("countdown:"));
+    const painted = [...paintOverlays(useTimerSlide ? overlays.filter((overlay) => overlay.kind !== "countdown") : overlays, (id) => this.mediaSrc(id), this.service ? this.screenCountdown() : null), ...slideOverlays(model, this.slideCountdown, this.slideBanner)];
     if (painted.length === 0) {
       if (!model.overlays) return model;
       const { overlays: _gone, ...rest } = model;
@@ -9585,7 +9660,7 @@ class Session {
 
   /** "running", "paused" or "" (no controllable timer on Program). */
   get programTimerState(): "running" | "paused" | "" {
-    const timers = timersIn(this.live.program.model);
+    const timers = timersIn(this.live.program.model).filter((timer) => timer.mode !== "target");
     if (!timers.length) return "";
     return timers.some((timer) => timer.running) ? "running" : "paused";
   }

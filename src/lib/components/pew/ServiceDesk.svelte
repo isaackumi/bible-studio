@@ -22,6 +22,7 @@
   import ServiceReport from "./ServiceReport.svelte";
   import ServiceCanvas from "./ServiceCanvas.svelte";
   import StartServiceDialog from "./StartServiceDialog.svelte";
+  import TimerControls from "../TimerControls.svelte";
   import ServiceSettings from "./ServiceSettings.svelte";
   import ToolMenu from "../ToolMenu.svelte";
   import { defaultShortcuts, shortcutLabel } from "../../keyboard/manager";
@@ -161,6 +162,7 @@
     return groups.filter((group) => group.entries.length > 0);
   });
   let settingsOpen = $state(false);
+  let timerSettings = $state(false);
   /** When the open service's run began (epoch ms), and a clock ticking each second while it runs. */
   const runStartedAt = $derived(activeRun(session.service)?.startedAt ?? null);
   let clockNow = $state(Date.now());
@@ -456,7 +458,8 @@
           <button type="button" role="radio" aria-checked={view === "list"} aria-label={t("List")} title={t("The running order as a list")} onclick={() => setView("list")}><Icon name="list" size={14} /><span class="view-name">{t("List")}</span></button>
           <button type="button" role="radio" aria-checked={view === "canvas"} aria-label={t("Flow")} title={t("The service as a flow chart: drag parts, wire the order")} onclick={() => setView("canvas")}><Icon name="layers" size={14} /><span class="view-name">{t("Flow")}</span></button>
         </div>
-        <button type="button" class="desk-btn labelled" title={t("Service settings: Auto LIVE, moving on when time is up, readings, screen, warnings")} onclick={() => (settingsOpen = true)}><Icon name="settings" size={14} /> <span class="lbl">{t("Settings")}</span></button>
+        <button type="button" class="desk-btn labelled" title={t("Service settings: Auto LIVE, moving on when time is up, readings, screen, warnings")} onclick={() => { timerSettings = false; settingsOpen = true; }}><Icon name="settings" size={14} /> <span class="lbl">{t("Settings")}</span></button>
+        <button type="button" class="desk-btn labelled" aria-label={t("Timers")} title={t("Timers")} onclick={() => { timerSettings = true; settingsOpen = true; }}><Icon name="timer" size={14} /> <span class="lbl">{t("Timers")}</span></button>
         <ToolMenu label={t("More: report, outline, save as template, fold parts")} className="desk-btn icon more">
           {#snippet trigger()}<Icon name="more" size={15} />{/snippet}
           {#snippet children(close)}
@@ -499,6 +502,7 @@
         {/if}
         <button type="button" class="desk-btn icon panel-toggle" aria-pressed={!stageHidden} aria-label={stageHidden ? t("Show Preview and Program") : t("Hide Preview and Program")} title={stageHidden ? t("Show Preview and Program") : t("Hide Preview and Program, for more room")} onclick={() => setStage(!stageHidden)}><Icon name="panel-right" size={15} /></button>
       </header>
+      <TimerControls compact />
 
       {#if session.serviceRunning}
         {@const keys = session.workspace.shortcuts ?? defaultShortcuts}
@@ -852,7 +856,7 @@
   <OutlineDialog service={session.service} onclose={() => (outlineOpen = false)} />
 {/if}
 {#if settingsOpen && session.service}
-  <ServiceSettings service={session.service} onclose={() => (settingsOpen = false)} />
+  <ServiceSettings service={session.service} timers={timerSettings} onclose={() => (settingsOpen = false)} />
 {/if}
 {#if startOpen && session.service}
   <StartServiceDialog service={session.service} onclose={() => (startOpen = false)} />

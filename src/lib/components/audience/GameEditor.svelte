@@ -82,7 +82,7 @@
     <span class="count">{tn(readyCount, "{n} question ready", "{n} questions ready")}{readyCount < game.questions.length ? ` · ${t("{n} to finish", { n: game.questions.length - readyCount })}` : ""}</span>
   </nav>
 
-  {#if fromAi}<p class="ai-check"><Icon name="sparkles" size={14} /> {t("Written by the AI. Read each question and check the right answer before you save: the AI can be wrong.")}</p>{/if}
+  {#if fromAi}<p class="ai-check"><Icon name="sparkles" size={14} /> {game.kind === "poll" ? t("Review the poll questions and choices before saving.") : t("Review the quiz questions and correct answers before saving.")}</p>{/if}
 
   <div class="fld">
     <span class="label" id="game-name">{t("Name")}</span>

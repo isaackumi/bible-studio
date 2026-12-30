@@ -651,8 +651,8 @@ fn bible_search(db: State<Db>, translation_id: String, query: String) -> Result<
 }
 
 #[tauri::command(async)]
-fn request_listen_access() -> Result<voice::ListenAccess, String> {
-    voice::request_access()
+fn request_listen_access(system_speech: Option<bool>) -> Result<voice::ListenAccess, String> {
+    voice::request_access(system_speech.unwrap_or(true))
 }
 
 #[tauri::command]
@@ -899,7 +899,12 @@ fn start_remote_lan(app: AppHandle, lan: State<Arc<remote::LanRemote>>) -> Value
 #[tauri::command]
 fn remote_lan_status(lan: State<Arc<remote::LanRemote>>) -> Value {
     let listening = *lan.listening.lock().unwrap_or_else(|poison| poison.into_inner());
-    let url = lan.url.lock().unwrap_or_else(|poison| poison.into_inner()).clone();
+    // The listener binds all interfaces, so it stays open even when DHCP assigns a new address.
+    let url = if listening {
+        remote::lan_host().map(|host| format!("http://{host}:{}/", remote::PORT)).unwrap_or_default()
+    } else {
+        String::new()
+    };
     let error = lan.error.lock().unwrap_or_else(|poison| poison.into_inner()).clone();
     serde_json::json!({ "listening": listening, "url": url, "port": remote::PORT, "error": error })
 }

@@ -20,13 +20,19 @@ function json(status: number, data: unknown) {
   } });
 }
 
-function source(input: Record<string, unknown>): Source | null {
-  const address = localDeskUrl(input.url);
+function deskUrl(value: unknown): string | null {
+  const address = localDeskUrl(value);
   if (!address || new URL(address).port !== "17891") return null;
   const url = new URL("/", address);
   url.searchParams.set("lan", "1");
+  return url.href;
+}
+
+function source(input: Record<string, unknown>): Source | null {
+  const url = deskUrl(input.url);
+  if (!url) return null;
   const name = typeof input.name === "string" ? input.name.trim().slice(0, 60) : "";
-  return { id: token(16), name: name || "Church Studio", url: url.href };
+  return { id: token(16), name: name || "Church Studio", url };
 }
 
 /** This runs in a separate named room object for each TV. */
@@ -51,6 +57,19 @@ export async function sharedTvAction(storage: Storage, action: string, input: Re
   const viewing = action === "receiver" || action === "ready";
   if (viewing ? input.viewer !== state.viewer : input.invite !== state.invite) {
     return json(403, { error: "The pairing code is incorrect." });
+  }
+  if (action === "address") {
+    const liveMatch = input.id === state.live.id;
+    const pendingMatch = pending && input.id === pending.id;
+    if (!liveMatch && !pendingMatch) return json(409, { error: "This computer is no longer presenting." });
+    const url = deskUrl(input.url);
+    if (!url) return json(400, { error: "Start Wi-Fi output on this computer first." });
+    const live = liveMatch ? { ...state.live, url } : state.live;
+    const updated = pendingMatch ? { ...pending, url } : pending;
+    if (live.url !== state.live.url || updated?.url !== pending?.url) {
+      await storage.put("shared-tv", { ...state, live, pending: updated });
+    }
+    return json(200, { live, pending: updated });
   }
   if (action === "take") {
     const next = source(input);
@@ -84,7 +103,7 @@ export async function handleSharedTv(
   limit?: (key: string) => Promise<boolean>,
 ) {
   const path = new URL(request.url).pathname;
-  const api = path.match(/^\/v1\/shared-tv(?:\/([0-9A-F]{8})\/(status|take|receiver|ready))?$/i);
+  const api = path.match(/^\/v1\/shared-tv(?:\/([0-9A-F]{8})\/(status|take|receiver|ready|address))?$/i);
   const page = path.match(/^\/shared-tv\/([0-9A-F]{8})$/i);
   if (!api && !page) return null;
   if (api && request.method === "OPTIONS") return new Response(null, { status: 204, headers: {

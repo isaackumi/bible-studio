@@ -1,4 +1,4 @@
-// The game show's sound, made live with Web Audio on the audience screen: no recordings, so nothing
+// The game show's sound, made live with Web Audio: no recordings, so nothing
 // to license or download. A loop while people join, a driving one while they answer (faster in the
 // last seconds), and short effects: a pop as someone joins, ticks, a gong when time is up, a chime
 // for the answer, a drumroll for the leaderboard and a fanfare for the podium. The loops come in
@@ -23,6 +23,13 @@ const hz = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
 export class GameSound {
   private context: AudioContext | null = null;
   private master: GainNode | null = null;
+  private muted = false;
+  private outputId = "";
+  private routingTo = "";
+  private routeVersion = 0;
+  private routedAudio: HTMLAudioElement | null = null;
+  private connecting: Promise<void> = Promise.resolve();
+  private devices: MediaDevices | undefined;
   private music: Music = "none";
   private beat = 0;
   private nextAt = 0;
@@ -49,6 +56,85 @@ export class GameSound {
     this.style = this.chosen === "surprise" ? MUSIC_STYLES[Math.floor(Math.random() * MUSIC_STYLES.length)]! : this.chosen;
   }
 
+  /** A browser output override. An empty id follows the computer's selected sound output. */
+  setOutput(id: string) {
+    if (id === this.outputId) return;
+    this.outputId = id;
+    if (this.context) this.connecting = this.connectOutput(id);
+  }
+
+  get usingSelectedOutput(): boolean {
+    return this.outputId === this.routingTo;
+  }
+
+  setMuted(muted: boolean) {
+    this.muted = muted;
+    if (this.master) this.master.gain.value = muted ? 0 : 0.55;
+  }
+
+  /** Resume from the operator's or the TV viewer's own interaction. */
+  async resume(): Promise<boolean> {
+    const ctx = this.ctx;
+    if (!ctx) return false;
+    try {
+      await Promise.all([ctx.resume(), this.connecting]);
+      return ctx.state === "running";
+    } catch {
+      return false;
+    }
+  }
+
+  private disconnectOutput() {
+    if (this.routedAudio) {
+      this.routedAudio.pause();
+      this.routedAudio.srcObject = null;
+      this.routedAudio = null;
+    }
+    this.master?.disconnect();
+  }
+
+  private async connectOutput(id: string) {
+    const ctx = this.context;
+    const master = this.master;
+    if (!ctx || !master) return;
+    const version = ++this.routeVersion;
+    this.disconnectOutput();
+    this.routingTo = id;
+    const element = id && typeof Audio === "function" ? new Audio() : null;
+    if (element && typeof element.setSinkId === "function") {
+      this.routedAudio = element;
+      try {
+        const destination = ctx.createMediaStreamDestination();
+        element.srcObject = destination.stream;
+        await element.setSinkId(id);
+        if (version !== this.routeVersion) return;
+        master.connect(destination);
+        await element.play();
+        return;
+      } catch {
+        if (version !== this.routeVersion) return;
+        this.disconnectOutput();
+      }
+    }
+    this.routingTo = "";
+    master.connect(ctx.destination);
+  }
+
+  private outputsChanged = async () => {
+    const selected = this.outputId;
+    const ctx = this.context;
+    if (!selected || !ctx || !this.devices) return;
+    const devices = await this.devices.enumerateDevices().catch(() => null);
+    if (!devices || this.context !== ctx || this.outputId !== selected) return;
+    const next = devices.some((device) => device.kind === "audiooutput" && device.deviceId === selected) ? selected : "";
+    if (next !== this.routingTo) this.connecting = this.connectOutput(next);
+  };
+
+  /** Resume an existing context without opening one for an idle screen. */
+  wake() {
+    if (this.context?.state === "suspended") void this.resume();
+  }
+
   private get ctx(): AudioContext | null {
     if (this.context) return this.context;
     try {
@@ -56,14 +142,16 @@ export class GameSound {
       if (!Context) return null;
       this.context = new Context();
       this.master = this.context.createGain();
-      this.master.gain.value = 0.55;
-      this.master.connect(this.context.destination);
+      this.master.gain.value = this.muted ? 0 : 0.55;
       const length = this.context.sampleRate * 0.4;
       this.noise = this.context.createBuffer(1, length, this.context.sampleRate);
       const data = this.noise.getChannelData(0);
       for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
+      this.connecting = this.connectOutput(this.outputId);
+      this.devices = navigator.mediaDevices;
+      this.devices?.addEventListener("devicechange", this.outputsChanged);
     } catch {
-      this.context = null;
+      this.close();
     }
     return this.context;
   }
@@ -334,8 +422,14 @@ export class GameSound {
   }
 
   close() {
-    clearInterval(this.timer);
+    this.stop();
+    this.routeVersion++;
+    this.disconnectOutput();
+    this.devices?.removeEventListener("devicechange", this.outputsChanged);
+    this.devices = undefined;
     void this.context?.close().catch(() => {});
     this.context = null;
+    this.master = null;
+    this.noise = null;
   }
 }

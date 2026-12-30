@@ -22,3 +22,15 @@ export function makeGroups(people: readonly RoomPerson[], count: number, random 
   shuffle(people, random).forEach((person, index) => out[index % groups]!.push(person));
   return out;
 }
+/** The name reel and its sound use the same times for each winner. */
+export function pickTimeline(winners: number) {
+  let at = 0;
+  return Array.from({ length: winners }, (_, index) => {
+    const start = at;
+    const count = index === 0 ? 26 : 16;
+    const ticks = Array.from({ length: count }, (_, step) => (at += 45 + Math.round(320 * (step / count) ** 2.4)));
+    const reveal = (at += 250);
+    at += 1400;
+    return { start, ticks, reveal, roll: index === 0 ? 2.6 : 1.6 };
+  });
+}

@@ -19,6 +19,6 @@
   }
 </script>
 
-<button type="button" class={className} {disabled} aria-haspopup="dialog" data-tip={session.service ? t("Add to {service}", { service: session.service.name }) : t("Add to a service")} onclick={() => void ask()}>
+<button type="button" class={className} {disabled} aria-label={label} aria-haspopup="dialog" data-tip={session.service ? t("Add to {service}", { service: session.service.name }) : t("Add to a service")} onclick={() => void ask()}>
   <Icon name="queue" size={14} /> {label}
 </button>

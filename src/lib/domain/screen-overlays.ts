@@ -39,6 +39,13 @@ export type ScreenOverlay = {
   showLabel?: boolean;
   /** The box behind it: dark glass (the default), filled with its colour, or none (words only). */
   fill?: OverlayFill;
+  /** Countdown appearance, independent of the box accent. */
+  timeColor?: string;
+  labelColor?: string;
+  backgroundColor?: string;
+  bold?: boolean;
+  /** The selected background asset is a video, rather than an image. */
+  backgroundVideo?: boolean;
 };
 
 export type OverlayFill = "dark" | "color" | "clear";
@@ -106,6 +113,18 @@ function cleanRich<K extends "rich" | "subtitleRich">(key: K, value: unknown): P
   return doc && !richIsEmpty(doc) ? ({ [key]: doc } as Partial<Record<K, RichDoc>>) : {};
 }
 
+function countdownAppearance(record: Partial<ScreenOverlay>): Partial<ScreenOverlay> {
+  if (record.kind !== "countdown") return {};
+  const look: Partial<ScreenOverlay> = {};
+  for (const key of ["timeColor", "labelColor", "backgroundColor"] as const) {
+    const color = record[key];
+    if (typeof color === "string" && HEX.test(color)) look[key] = color.toLowerCase();
+  }
+  if (record.bold === false) look.bold = false;
+  if (record.backgroundVideo === true) look.backgroundVideo = true;
+  return look;
+}
+
 export function sanitizeOverlays(value: unknown): ScreenOverlay[] {
   if (!Array.isArray(value)) return [];
   const seen = new Set<string>();
@@ -130,6 +149,7 @@ export function sanitizeOverlays(value: unknown): ScreenOverlay[] {
       ...(record.cover === true ? { cover: true } : {}),
       ...(record.showLabel === false ? { showLabel: false } : {}),
       ...(record.fill === "color" || record.fill === "clear" ? { fill: record.fill } : {}),
+      ...countdownAppearance(record),
       ...cleanRich("rich", record.rich),
       ...cleanRich("subtitleRich", record.subtitleRich),
     });
@@ -148,7 +168,7 @@ export function paintOverlays(overlays: ScreenOverlay[], resolve: (assetId: stri
     .filter((overlay) => !(overlay.kind === "logo" || overlay.kind === "clock" || overlay.kind === "badge") || corners.get(overlay.corner) === overlay.id)
     .map(({ on: _on, assetId, ...rest }) =>
       rest.kind === "countdown"
-        ? { ...rest, imageUrl: null, endsAt: countdown?.endsAt ?? null, section: countdown?.name ?? "" }
+        ? { ...rest, imageUrl: assetId ? resolve(assetId) : null, endsAt: countdown?.endsAt ?? null, section: countdown?.name ?? "" }
         : { ...rest, imageUrl: assetId ? resolve(assetId) : null },
     );
 }

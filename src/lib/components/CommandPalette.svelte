@@ -47,7 +47,7 @@
   const KINDS: Array<{ id: string; label: string }> = [
     { id: "Actions", label: msg("Actions") },
     { id: "Pages", label: msg("Pages") },
-    { id: "Audience", label: msg("Audience") },
+    { id: "Audience", label: msg("Games & polls") },
     { id: "Design", label: msg("Design") },
     { id: "Media", label: msg("Media") },
     { id: "Settings", label: msg("Settings") },
@@ -97,14 +97,15 @@
     entries.push(
       { id: "p-scriptures", group: "Pages", label: msg("Scriptures"), icon: "bible", run: go("scriptures"), words: "bible verses presenter" },
       { id: "p-songs", group: "Pages", label: msg("Songs"), icon: "lyrics", run: go("songs"), words: "lyrics hymns worship" },
+      { id: "song-ai-search", group: "Actions", label: msg("AI song search"), detail: msg("Find a song by title, lyric line or theme"), icon: "sparkles", run: () => session.lookUpSongWithAi(), words: "songs hymns worship identify lyrics lookup" },
       { id: "p-sermon", group: "Pages", label: msg("Sermon"), icon: "book", run: go("sermon"), words: "notes preaching outline" },
       { id: "p-service", group: "Pages", label: msg("Service"), icon: "list", run: go("service"), words: "running order plan sunday" },
       // The congregation's phones.
       { id: "aud-qa", group: "Audience", label: msg("Live Q&A"), detail: msg("People ask and vote from their phones"), icon: "users", run: () => audienceRoom.showTab("questions"), words: "q&a questions ask audience congregation phone qr room moderate vote" },
       { id: "aud-prayer", group: "Audience", label: msg("Prayer requests"), detail: msg("Sent from phones, seen only on this desk"), icon: "users", run: () => audienceRoom.showTab("prayer"), words: "prayer requests pray private anonymous audience phone room" },
-      { id: "aud-games", group: "Audience", label: msg("Quizzes and polls"), detail: msg("Played and answered on people's phones"), icon: "sparkles", run: () => audienceRoom.showTab("games"), words: "quiz quizzes game games bible trivia kahoot play youth children leaderboard poll vote voting survey word cloud rating" },
+      { id: "aud-games", group: "Audience", label: msg("Games & polls"), detail: msg("Played and answered on people's phones"), icon: "users", run: () => audienceRoom.showTab("games"), words: "audience quiz quizzes game games bible trivia kahoot play youth children leaderboard poll vote voting survey word cloud rating" },
       { id: "aud-pick", group: "Audience", label: msg("Pick someone"), detail: msg("A name at random, or random groups"), icon: "users", run: () => audienceRoom.showTab("pick"), words: "pick random choose winner volunteer draw groups teams spin wheel" },
-      { id: "aud-join", group: "Audience", label: msg("Show the join code"), detail: msg("The QR code on the screen"), icon: "qr", run: () => audienceRoom.show(), words: "join qr code room phones scan" },
+      { id: "aud-join", group: "Audience", label: msg("Show the join code"), detail: msg("QR on Preview"), icon: "qr", run: () => { audienceRoom.show(); if (audienceRoom.open) audienceRoom.qrOnPreview(); }, words: "join qr code room phones scan" },
       // The design studio: slides, templates, lower thirds, gradients, icons and pictures.
       { id: "d-studio", group: "Design", label: msg("Design studio"), detail: msg("Slides, gradients, shapes, icons and pictures"), icon: "stage", run: () => session.openStudio(), words: "design studio slides editor deck page graphics gradient shape icon picture image svg logo rotate group" },
       { id: "d-template", group: "Design", label: msg("New page from a template"), detail: msg("Welcome, event, verse, sermon, giving"), icon: "plus", run: () => session.openStudio(undefined, "templates"), words: "template templates layout welcome event announcement notices verse scripture sermon series giving prayer design" },
@@ -261,7 +262,7 @@
     }
   }
 
-  const GROUP_LABELS: Record<string, string> = { Recent: msg("Recent"), Actions: msg("Actions"), Pages: msg("Pages"), Audience: msg("Audience"), Design: msg("Design"), Media: msg("Media"), Settings: msg("Settings"), Help: msg("Help"), Where: msg("Where is"), Scripture: msg("Scripture"), Service: msg("Service"), Songs: msg("Songs") };
+  const GROUP_LABELS: Record<string, string> = { Recent: msg("Recent"), Actions: msg("Actions"), Pages: msg("Pages"), Audience: msg("Games & polls"), Design: msg("Design"), Media: msg("Media"), Settings: msg("Settings"), Help: msg("Help"), Where: msg("Where is"), Scripture: msg("Scripture"), Service: msg("Service"), Songs: msg("Songs") };
   const groupLabel = (group: string) => t(GROUP_LABELS[group] ?? group);
 </script>
 

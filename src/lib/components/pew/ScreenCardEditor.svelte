@@ -1,5 +1,8 @@
 <script lang="ts">
   import { session } from "../../app/session.svelte";
+  import { mediaUrl } from "../../db/api";
+  import { createTimer, targetAtFromClock, type TimerMode } from "../../domain/timer";
+  import TimerControls from "../TimerControls.svelte";
   import { clockCount } from "../../domain/schedule";
   import { OVERLAY_SPOTS, paintOverlays, type OverlayFill, type OverlaySize, type ScreenOverlay } from "../../domain/screen-overlays";
   import type { ScreenDest } from "../../domain/types";
@@ -30,6 +33,26 @@
     ["clear", msg("None"), msg("Words only, no box")],
   ];
   const SIZES: Array<[OverlaySize, string]> = [["s", msg("Small")], ["m", msg("Medium")], ["l", msg("Large")], ["xl", msg("Huge")]];
+
+  let timerMode = $state<TimerMode>("countdown");
+  let minutes = $state(5);
+  let seconds = $state(0);
+  let endTime = $state("09:00");
+  const timerModes = [
+    ["countdown", msg("Countdown")], ["countup", msg("Count up")],
+    ["clock", msg("Clock")], ["target", msg("Count down to a time")],
+  ] as const;
+  const backgrounds = $derived(session.media.filter((asset) => asset.kind === "image" || asset.kind === "video"));
+
+  function previewTimer() {
+    const now = Date.now();
+    const name = t(timerModes.find(([id]) => id === timerMode)![1]);
+    const durationMs = (Math.max(0, minutes || 0) * 60 + Math.max(0, seconds || 0)) * 1000;
+    session.previewServiceTimer(createTimer({
+      name, mode: timerMode, durationMs: timerMode === "countdown" ? durationMs : 0,
+      targetAt: timerMode === "target" ? targetAtFromClock(endTime, now) : null,
+    }));
+  }
 
   const mode = $derived(session.countdownMode);
   const leader = $derived(session.leaderTo);
@@ -67,10 +90,9 @@
   const previewModel = $derived.by(() => {
     const base = session.live.program.model;
     if (tab === "countdown") {
-      if (mode === "off") return { ...base, overlays: [] };
       const look: ScreenOverlay = { ...(countLook ?? { id: "preview", kind: "countdown", text: "", subtitle: "", corner: "top-right", edge: "bottom", assetId: null, speed: 2, color: "#30a46c", spot: "top-right", size: "m" }), on: true, cover: mode === "full" || undefined };
       const sample = target ?? { name: session.service?.sections.find((section) => !section.skip)?.name ?? t("Worship"), endsAt: now + 12 * 60_000 + 34_000 };
-      return { ...base, overlays: paintOverlays([look], () => null, sample) };
+      return { ...base, overlays: paintOverlays([look], (id) => mediaUrl(backgrounds.find((asset) => asset.id === id) ?? null), sample) };
     }
     if (leader !== "screen") return { ...base, overlays: [] };
     const look: ScreenOverlay = { ...leaderLook, text: sampleLeader.name, subtitle: sampleLeader.part, rich: undefined, subtitleRich: undefined, on: true };
@@ -119,6 +141,24 @@
             <Icon name={session.workspace.timerSounds.on ? "bell" : "bell-off"} size={12} /> {session.workspace.timerSounds.on ? t("Sounds on") : t("Sounds off")}
           </button>
           <button type="button" class="link" title={t("A countdown slide on Preview instead; LIVE sends it like any slide")} onclick={() => session.showCountdown()}><Icon name="timer" size={12} /> {t("Put a countdown slide on Preview")}</button>
+          <TimerControls compact />
+          <details class="timer-options">
+            <summary>{t("Manual timer")}</summary>
+            <label>{t("Timer mode")}
+              <select aria-label={t("Timer mode")} bind:value={timerMode}>
+                {#each timerModes as [id, label] (id)}<option value={id}>{t(label)}</option>{/each}
+              </select>
+            </label>
+            {#if timerMode === "countdown"}
+              <div class="duration">
+                <label>{t("Minutes")}<input type="number" min="0" max="1439" bind:value={minutes} /></label>
+                <label>{t("Seconds")}<input type="number" min="0" max="59" bind:value={seconds} /></label>
+              </div>
+            {:else if timerMode === "target"}
+              <label>{t("End time")}<input type="time" bind:value={endTime} /></label>
+            {/if}
+            <button type="button" class="desk-btn primary-soft" disabled={timerMode === "target" ? !endTime : timerMode === "countdown" && !(minutes || seconds)} onclick={previewTimer}>{t("Preview timer")}</button>
+          </details>
           {#if onoverlays}<button type="button" class="link" onclick={onoverlays}><Icon name="layers" size={12} /> {t("More in Overlays")}</button>{/if}
         {:else}
           <span class="field-name inline">{t("How long")}</span>
@@ -132,11 +172,11 @@
     </div>
 
     <div class="right">
-      <div class="mini" class:off={!shown} aria-label={t("How it looks on the screen")}>
+      <div class="mini" class:off={!shown && tab === "leader"} aria-label={t("How it looks on the screen")}>
         <Screen model={previewModel} still />
-        {#if !shown}<span class="mini-off">{t("Off: nothing on the screen")}</span>{/if}
+        {#if !shown && tab === "leader"}<span class="mini-off">{t("Off: nothing on the screen")}</span>{/if}
       </div>
-      <div class="look" class:dim={!shown}>
+      <div class="look">
         <div class="field">
           <span class="field-name">{t("Show")}</span>
           <div class="seg" role="radiogroup" aria-label={t("Show")}>
@@ -162,6 +202,26 @@
           </div>
         </div>
         {#if tab === "countdown"}
+          <div class="countdown-fields">
+            <label>{t("Display name")}
+              <input type="text" value={countLook?.text ?? ""} placeholder={target?.name ?? t("Service starts in")} onchange={(event) => setLook({ text: event.currentTarget.value, rich: undefined })} />
+            </label>
+            <label>{t("Background")}
+              <select aria-label={t("Background")} value={countLook?.assetId ?? ""} onchange={(event) => {
+                const asset = backgrounds.find((entry) => entry.id === event.currentTarget.value);
+                setLook({ assetId: asset?.id ?? null, backgroundVideo: asset?.kind === "video" });
+              }}>
+                <option value="">{t("None")}</option>
+                {#each backgrounds as asset (asset.id)}<option value={asset.id}>{asset.name}</option>{/each}
+              </select>
+            </label>
+            <div class="timer-colors">
+              <label>{t("Time color")}<input type="color" value={countLook?.timeColor ?? "#ffffff"} onchange={(event) => setLook({ timeColor: event.currentTarget.value })} /></label>
+              <label>{t("Name color")}<input type="color" value={countLook?.labelColor ?? "#ffffff"} onchange={(event) => setLook({ labelColor: event.currentTarget.value })} /></label>
+              <label>{t("Background color")}<input type="color" value={countLook?.backgroundColor ?? countLook?.color ?? "#30a46c"} onchange={(event) => setLook({ backgroundColor: event.currentTarget.value, fill: "color" })} /></label>
+            </div>
+            <label class="timer-bold"><input type="checkbox" checked={countLook?.bold !== false} onchange={(event) => setLook({ bold: event.currentTarget.checked })} /> {t("Bold")}</label>
+          </div>
           <div class="field">
             <span class="field-name">{t("Size")}</span>
             <div class="seg" role="radiogroup" aria-label={t("Size")}>
@@ -187,6 +247,15 @@
 </div>
 
 <style>
+  .timer-options, .countdown-fields { display: grid; gap: 8px; }
+  .timer-options { flex: 1 1 100%; }
+  .timer-options summary { cursor: pointer; padding: 6px 0; font-weight: 650; }
+  .timer-options label, .countdown-fields label { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12px; }
+  .duration, .timer-colors { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+  :is(.timer-options, .countdown-fields) :is(select, input:not([type="checkbox"])) { max-width: 100%; min-width: 0; min-height: 28px; padding: 2px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--field); color: var(--ink); font: inherit; }
+  .duration input { width: 68px; }
+  .timer-colors input { width: 34px; padding: 2px; }
+  .timer-options .desk-btn { margin-block: 6px 0; }
   .editor { container-type: inline-size; display: grid; gap: 14px; }
   .tabs { display: flex; gap: 4px; padding: 3px; border: 1px solid var(--line); border-radius: 11px; width: max-content; max-width: 100%; }
   .tabs button { display: inline-flex; white-space: nowrap; align-items: center; gap: 7px; height: 34px; padding: 0 14px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
@@ -227,7 +296,6 @@
   .mini-off { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-size: 13px; font-weight: 650; text-shadow: 0 1px 4px rgb(0 0 0 / 0.8); }
   .look { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; transition: opacity 0.2s ease; }
   @container (max-width: 760px) { .look { grid-template-columns: 1fr; } }
-  .look.dim { opacity: 0.5; }
   .field { display: grid; gap: 5px; min-width: 0; }
   .field-name { font-size: 11px; font-weight: 750; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
   .field-name.inline { margin-right: 2px; }

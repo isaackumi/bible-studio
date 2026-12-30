@@ -9,9 +9,10 @@
   import ReportCard from "./ReportCard.svelte";
   import GameView from "./GameView.svelte";
   import GameEditor from "./GameEditor.svelte";
+  import GameMaker from "./GameMaker.svelte";
+  import GameSoundOutput from "./GameSoundOutput.svelte";
   import ChoiceMark from "./ChoiceMark.svelte";
-  import { msg, t, tn } from "../../i18n/core";
-  import { GAME_COUNTS, type GameAudience, type GameLevel, type GameSource } from "../../ai/games";
+  import { t, tn } from "../../i18n/core";
   import Icon from "../Icon.svelte";
 
   // Quizzes and polls on people's phones. The library shows each one as a card; opening it shows
@@ -21,6 +22,8 @@
   let viewing = $state<string | null>(null);
   let making = $state("");
   let note = $state("");
+  let asking = $state(false);
+  let fromAi = $state(false);
   /** End game asks twice, so a stray click does not stop a game. */
   let endArmed = $state(false);
 
@@ -88,6 +91,7 @@
 
   /** Play: a room opens first when none is open, so phones can join. */
   async function play(game: Game) {
+    if (audienceRoom.busy) return;
     note = "";
     if (!audienceRoom.current) {
       await audienceRoom.start();
@@ -130,93 +134,19 @@
     if (game) void play({ ...game, title: t("{series}: series final", { series: name }) });
   }
 
-  // The AI quiz maker: from a sermon (who was listening?), a book the church is reading (its
-  // summary pasted in), pasted text, a Bible passage or a topic. What it writes opens in the editor.
-  let asking = $state(false);
-  let aiSource = $state<GameSource>("sermon");
-  let sermonId = $state(session.sermonFocus?.sermonId ?? "");
-  let aiTitle = $state("");
-  let aiText = $state("");
-  let aiCount = $state(8);
-  let aiLevel = $state<GameLevel>("mixed");
-  let aiAudience = $state<GameAudience>("everyone");
-  let aiBusy = $state(false);
-  let aiError = $state("");
-  let fromAi = $state(false);
-
-  const sermons = $derived([...session.sermons].sort((a, b) => (b.date ?? b.updatedAt).localeCompare(a.date ?? a.updatedAt)));
-  const sermon = $derived(sermons.find((entry) => entry.id === sermonId) ?? sermons[0] ?? null);
-  const SOURCES: Array<{ id: GameSource; label: string; icon: string }> = [
-    { id: "sermon", label: msg("Today's sermon"), icon: "book" },
-    { id: "reading", label: msg("Book reading"), icon: "bible" },
-    { id: "text", label: msg("Pasted text"), icon: "pencil" },
-    { id: "passage", label: msg("Bible passage"), icon: "bible" },
-    { id: "topic", label: msg("A topic"), icon: "sparkles" },
-  ];
-
-  async function writeWithAi() {
-    aiBusy = true;
-    aiError = "";
-    try {
-      const text = aiSource === "sermon" ? [sermon ? session.sermonText(sermon) : "", aiText.trim()].filter(Boolean).join("\n\n") : aiText;
-      const title = aiSource === "sermon" ? (sermon?.title ?? "") : aiTitle.trim();
-      const game = await session.makeGameWithAi({ source: aiSource, title, text, count: aiCount, level: aiLevel, audience: aiAudience });
-      // From a sermon: the quiz joins the sermon's series in the quiz bank.
-      editing = aiSource === "sermon" && sermon ? { ...game, ...(sermon.series ? { series: sermon.series } : {}), sermonId: sermon.id } : game;
-      fromAi = true;
-      asking = false;
-    } catch (error) {
-      aiError = error instanceof Error ? error.message : String(error);
-    } finally {
-      aiBusy = false;
-    }
+  function reviewDraft(game: Game) {
+    editing = game;
+    fromAi = true;
+    asking = false;
   }
 </script>
+
+{#if !editing && !asking}<GameSoundOutput />{/if}
 
 {#if editing}
   <GameEditor bind:game={editing} {fromAi} {seriesNames} onsave={saveEdit} oncancel={() => { editing = null; fromAi = false; }} />
 {:else if asking}
-  <section class="maker">
-    <div class="maker-head">
-      <strong><Icon name="sparkles" size={15} /> {t("Make a quiz with AI")}</strong>
-      <button type="button" class="link" onclick={() => (asking = false)}>{t("Cancel")}</button>
-    </div>
-    <div class="sources" role="radiogroup" aria-label={t("Made from")}>
-      {#each SOURCES as source (source.id)}
-        <button type="button" role="radio" aria-checked={aiSource === source.id} class:on={aiSource === source.id} onclick={() => { aiSource = source.id; aiError = ""; }}><Icon name={source.icon} size={16} /> {t(source.label)}</button>
-      {/each}
-    </div>
-    {#if aiSource === "sermon"}
-      {#if sermons.length}
-        <label>{t("Sermon")}<select bind:value={sermonId}>{#each sermons as entry (entry.id)}<option value={entry.id}>{entry.title || t("Untitled sermon")}{entry.date ? ` · ${entry.date}` : ""}</option>{/each}</select></label>
-        <p class="hint">{t("Made from its notes and slides. See who was listening!")}</p>
-      {:else}
-        <p class="hint">{t("No sermons yet. Paste the sermon's summary or notes below.")}</p>
-      {/if}
-      <label>{t("The AI summary or anything else said (optional)")}<textarea bind:value={aiText} maxlength="30000" placeholder={t("Paste the summary from Sermon › Summarize, or notes taken during the sermon")}></textarea></label>
-    {:else if aiSource === "reading"}
-      <label>{t("Book and chapters")}<input bind:value={aiTitle} maxlength="120" placeholder={t("The Pilgrim's Progress, chapters 1 to 3")} /></label>
-      <label>{t("Summary of what was read")}<textarea class="tall" bind:value={aiText} maxlength="30000" placeholder={t("Paste or type the summary. The questions come only from it.")}></textarea></label>
-    {:else if aiSource === "text"}
-      <label>{t("Title (optional)")}<input bind:value={aiTitle} maxlength="120" placeholder={t("Youth camp recap")} /></label>
-      <label>{t("The text")}<textarea class="tall" bind:value={aiText} maxlength="30000" placeholder={t("Paste a summary, an article, notes, or questions you have written: the quiz is made from it.")}></textarea></label>
-    {:else if aiSource === "passage"}
-      <label>{t("Bible passage")}<input bind:value={aiText} maxlength="200" placeholder={t("Jonah 1 to 4, or the story of Ruth")} /></label>
-    {:else}
-      <label>{t("Topic")}<input bind:value={aiText} maxlength="300" placeholder={t("The miracles of Jesus, or prayer")} /></label>
-    {/if}
-    <div class="maker-opts">
-      <label>{t("Questions")}<select bind:value={aiCount}>{#each GAME_COUNTS as n (n)}<option value={n}>{n}</option>{/each}</select></label>
-      <label>{t("How hard")}<select bind:value={aiLevel}><option value="easy">{t("Easy")}</option><option value="mixed">{t("Mixed")}</option><option value="hard">{t("Hard")}</option></select></label>
-      <label>{t("For")}<select bind:value={aiAudience}><option value="everyone">{t("Everyone")}</option><option value="youth">{t("Youth")}</option><option value="children">{t("Children")}</option></select></label>
-    </div>
-    {#if aiError}<p class="error" role="alert">{aiError}</p>{/if}
-    <div class="row">
-      {#if !session.aiReady}<button type="button" class="btn" onclick={() => session.openSettings("ai")}>{t("Open AI settings")}</button>{/if}
-      <button type="button" class="btn accent" disabled={aiBusy} onclick={writeWithAi}><Icon name="sparkles" size={14} /> {aiBusy ? t("Writing the questions…") : t("Write the quiz")}</button>
-      <span class="hint">{t("You check every question before anyone plays.")}</span>
-    </div>
-  </section>
+  <GameMaker oncreate={reviewDraft} oncancel={() => (asking = false)} />
 {:else if run && question}
   {@const quiz = run.game.kind === "quiz"}
   {@const last = run.index + 1 >= run.game.questions.length}
@@ -294,14 +224,13 @@
         {/if}
       </div>
       <label><input type="checkbox" class="switch" checked={audienceRoom.follow} onchange={(event) => audienceRoom.setFollow(event.currentTarget.checked)} /> <span>{t("Screen follows the game")}<small>{t("Each question, answer and the podium go to the screen as they happen; when time is up, the answer shows by itself.")}</small></span></label>
-      <label><input type="checkbox" class="switch" checked={audienceRoom.sounds} onchange={(event) => audienceRoom.setSounds(event.currentTarget.checked)} /> <span>{t("Game sounds")}<small>{t("Music while people join and answer, ticks, a gong, a drumroll and a fanfare, on the audience screen.")}</small></span></label>
       {#if audienceRoom.sounds}
         <div class="music" role="radiogroup" aria-label={t("Music style")}>
           <span>{t("Music style")}</span>
           {#each Object.entries(MUSIC_STYLE_INFO) as [id, info] (id)}
             <div class="style" class:on={audienceRoom.musicStyle === id}>
               <button type="button" role="radio" aria-checked={audienceRoom.musicStyle === id} onclick={() => audienceRoom.setMusicStyle(id as MusicStyle)}><strong>{t(info.name)}</strong><small>{t(info.hint)}</small></button>
-              {#if id !== "surprise"}<button type="button" class="hear" aria-label={t("Listen to {name}", { name: t(info.name) })} title={t("Listen here, on this computer")} onclick={() => audienceRoom.hearMusic(id as MusicStyle)}>{audienceRoom.hearing === id ? "■" : "▶"}</button>{/if}
+              {#if id !== "surprise"}<button type="button" class="hear" aria-label={t("Listen to {name}", { name: t(info.name) })} onclick={() => audienceRoom.hearMusic(id as MusicStyle)}>{audienceRoom.hearing === id ? "■" : "▶"}</button>{/if}
             </div>
           {/each}
         </div>
@@ -351,12 +280,10 @@
         <span class="glyph poll" aria-hidden="true"><i style:height="60%"></i><i style:height="100%"></i><i style:height="35%"></i></span>
         <strong>{t("New poll")}</strong><span>{t("Ask the room, see the votes")}</span>
       </button>
-      {#if session.aiOn("games")}
-        <button type="button" class="tile ai" onclick={() => { asking = true; aiError = ""; }}>
-          <span class="glyph"><Icon name="sparkles" size={20} /></span>
-          <strong>{t("Make with AI")}</strong><span>{t("From the sermon, a passage or text")}</span>
-        </button>
-      {/if}
+      <button type="button" class="tile ai" onclick={() => (asking = true)}>
+        <span class="glyph"><Icon name="sparkles" size={20} /></span>
+        <strong>{t("Make with AI")}</strong><span>{t("Draft a quiz or poll from your description or teaching notes")}</span>
+      </button>
     </div>
     {#if note}<p class="note" role="alert">{note}</p>{/if}
     {#if audienceRoom.lastReport}
@@ -396,11 +323,7 @@
         <h3>{t("Your polls")}</h3>
         <div class="cards">{#each loosePolls as game (game.id)}{@render card(game)}{/each}</div>
       {/if}
-      {#if !mine.length}
-        <p class="empty">{t("Your own quizzes and polls will be here. Start with New quiz, or play one of the ready ones below.")}</p>
-      {/if}
-
-      <h3>{t("Ready to play")}</h3>
+      <h3>{t("Ready-made quizzes")}</h3>
       <div class="cards">
         <div class="card fresh">
           <button type="button" class="open" disabled={!!making} onclick={() => make("which-book")}>
@@ -442,7 +365,7 @@
         <p class="note">{tn(hidden.size, "{n} sample is removed from your list.", "{n} samples are removed from your list.")} <button type="button" class="inline-link" onclick={() => session.restoreSampleGames()}>{t("Bring them back")}</button></p>
       {/if}
       {#if reports.length}
-        <h3>{t("Who was listening")}</h3>
+        <h3>{t("Quiz results")}</h3>
         {#if shownReport}
           <ReportCard report={shownReport} onclose={() => (openReport = null)} ondelete={() => { session.removeGameReport(shownReport.id); openReport = null; }} />
         {/if}
@@ -476,9 +399,9 @@
       </span>
     </button>
     {#if before}
-      <button type="button" class="btn play again" aria-label={t("Play {title} again", { title: titleOf(game) })} title={t("Play again")} onclick={() => void play(game)}><Icon name="reset" size={13} /></button>
+      <button type="button" class="btn play again" disabled={audienceRoom.busy} aria-label={t("Play {title} again", { title: titleOf(game) })} title={t("Play again")} onclick={() => void play(game)}><Icon name="reset" size={13} /></button>
     {:else}
-      <button type="button" class="btn play" aria-label={t("Play {title}", { title: titleOf(game) })} title={t("Play")} onclick={() => void play(game)}><Icon name="play" size={13} /></button>
+      <button type="button" class="btn play" disabled={audienceRoom.busy} aria-label={t("Play {title}", { title: titleOf(game) })} title={t("Play")} onclick={() => void play(game)}><Icon name="play" size={13} /></button>
     {/if}
   </div>
 {/snippet}
@@ -486,7 +409,7 @@
 <style>
   section { display: grid; gap: 10px; container-type: inline-size; }
   h3 { margin: 10px 0 0; font-size: 12.5px; font-weight: 700; color: var(--muted); }
-  .row, .screen { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .screen { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .screen span { color: var(--muted); font-size: 12px; margin-right: 2px; }
   .screen .btn.on { border-color: var(--accent); color: var(--accent-text); }
   .btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--ink); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
@@ -495,7 +418,6 @@
   .btn.accent { border-color: transparent; background: var(--accent); color: var(--on-accent, #fff); }
   .btn.big { height: 34px; padding: 0 16px; font-size: 13px; }
   .note { margin: 0; color: var(--muted); font-size: 12px; }
-  .empty { margin: 4px 0 0; padding: 14px; border: 1px dashed var(--line); border-radius: 12px; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
 
   .new-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   @container (min-width: 640px) { .new-tiles { grid-template-columns: repeat(3, 1fr); } .new-tiles .tile.ai { grid-column: auto; grid-template-columns: none; align-items: start; } .new-tiles .tile.ai .glyph { grid-row: auto; } .new-tiles .tile.ai strong { margin-top: 6px; } }
@@ -549,20 +471,6 @@
   .report-row .words { flex: 1; }
   .report-row b { font-size: 15px; font-variant-numeric: tabular-nums; }
 
-  .maker { padding: 12px; border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); border-radius: 12px; background: color-mix(in srgb, var(--accent) 5%, transparent); }
-  .maker-head { display: flex; justify-content: space-between; align-items: center; }
-  .maker-head strong { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
-  .sources { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 6px; }
-  .sources button { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--muted); font: inherit; font-size: 12.5px; font-weight: 650; cursor: pointer; text-align: left; }
-  .sources button.on { border-color: var(--accent); color: var(--ink); box-shadow: inset 0 0 0 1px var(--accent); }
-  .maker label { display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
-  .maker input, .maker textarea, .maker select { padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--field, var(--panel)); color: var(--ink); font: inherit; }
-  .maker textarea { min-height: 70px; resize: vertical; }
-  .maker textarea.tall { min-height: 140px; }
-  .maker-opts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-  .hint { margin: 0; color: var(--muted); font-size: 11.5px; }
-  .error { margin: 0; color: var(--danger, #ff6b6b); font-size: 12px; }
-
   .run-head { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 12px; }
   .run-head strong { color: var(--ink); }
   .run-head { align-items: center; }
@@ -605,7 +513,6 @@
   .board { list-style: none; margin: 0; padding: 0; }
   .board li { display: flex; justify-content: space-between; padding: 5px 2px; border-bottom: 1px solid var(--line); }
   .teams-board i { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; }
-  .link { justify-self: start; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; padding: 2px 0; }
   @media (prefers-reduced-motion: reduce) { .answers li > i { transition: none; } }
   .music { display: grid; gap: 6px; padding: 4px 0 6px; }
   .music > span { color: var(--muted); font-size: 12px; font-weight: 650; }

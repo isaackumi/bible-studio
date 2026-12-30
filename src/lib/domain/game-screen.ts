@@ -71,6 +71,7 @@ export type GameTeam = { team: number; name: string; color: string; players: num
  * sends these already translated with each frame (a line missing there shows in English).
  */
 export const GAME_WORDS = [
+  msg("Enable game sound"),
   msg("Join the game"),
   msg("Words appear here as they come in…"),
   msg("Average"),

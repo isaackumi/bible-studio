@@ -6,11 +6,12 @@
   import type { PresentationModel } from "../domain/types";
   import Screen from "./Screen.svelte";
   import { screenShows, type ScreenOutput } from "../display/screens";
+  import { say } from "../domain/game-screen";
   import { t } from "../i18n/core";
 
   // A phone, tablet or TV browser used as a display (/d/CODE): it shows what the church's screen
-  // shows, as the church's Church Studio shares it over the internet. Only the picture: no controls,
-  // nothing that changes anything. A tap goes full screen; the device stays awake while it shows.
+  // shows, as the church's Church Studio shares it over the internet. A tap goes full screen;
+  // the device stays awake while it shows. A Wi-Fi TV can also opt in to game sound.
   // `lan`: opened from the church computer itself over the church Wi-Fi (/?lan=1), no internet needed.
   // `screen`: one of the church's screens (Settings › Screens) that is this TV: it shows what that
   // screen's job lets through (only verses, songs between, …) instead of everything.
@@ -34,6 +35,11 @@
   let height = $state(0);
   let idle = $state(false);
   let frameElement = $state<HTMLDivElement>();
+  let roomSendsGameSound = $state(false);
+  let gameFeedFresh = $state(false);
+  let gameSoundEnabled = $state(false);
+  let audioPlayer = $state<{ enable: () => Promise<boolean> }>();
+  const gameSound = $derived(lan && roomSendsGameSound && gameFeedFresh && status === "showing" && !silent && model.game?.sounds ? model.game : null);
 
   /** The largest box of the screen's shape that fits this device. */
   const box = $derived.by(() => {
@@ -60,6 +66,7 @@
     };
     let revision = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let gameFeedTimer: ReturnType<typeof setTimeout> | undefined;
     let lock: { release(): Promise<void> } | null = null;
     let stopped = false;
     /** Asks in a row that went unanswered: the wait grows after each (to 5 s), so a TV whose
@@ -76,8 +83,10 @@
 
     const ask = async () => {
       if (stopped) return;
+      const connection = lan && via ? new AbortController() : null;
+      const deadline = connection ? setTimeout(() => connection.abort(), 5000) : undefined;
       try {
-        const response = await fetch(lan ? `/display/screen?after=${revision}` : `${SERVER_URL}/v1/rooms/${code}/screen?after=${revision}`, { cache: "no-store" });
+        const response = await fetch(lan ? `/display/screen?after=${revision}` : `${SERVER_URL}/v1/rooms/${code}/screen?after=${revision}`, { cache: "no-store", signal: connection?.signal });
         if (response.status === 404) {
           status = "ended";
           offline = false;
@@ -87,6 +96,12 @@
         lastSeen = Date.now();
         misses = 0;
         offline = false;
+        if (lan && !document.hidden) {
+          gameFeedFresh = true;
+          clearTimeout(gameFeedTimer);
+          // A disconnected TV goes quiet before the desk falls back to room sound.
+          gameFeedTimer = setTimeout(() => (gameFeedFresh = false), 8000);
+        }
         // How long since the computer was last heard from: on a "nothing new" answer in a header,
         // on a new screen in the answer itself. Absent from an older server: then nothing is said.
         const quiet = (age: unknown) => (silent = typeof age === "number" && Number.isFinite(age) && age > QUIET_MS);
@@ -97,28 +112,32 @@
           revision = data.revision;
           church = data.name;
           if (data.on && data.frame) {
-            const frame = JSON.parse(data.frame) as { model: PresentationModel; aspect: number; screens?: Array<Pick<ScreenOutput, "id" | "role" | "also" | "between">> };
+            const frame = JSON.parse(data.frame) as { model: PresentationModel; aspect: number; screens?: Array<Pick<ScreenOutput, "id" | "role" | "also" | "between">>; gameSound?: boolean };
             const job = screen ? frame.screens?.find((entry) => entry.id === screen) : undefined;
             if (job) {
               const next = screenShows(job, frame.model, kept);
               kept = next.last;
               model = next.show ?? emptyModel(frame.model.theme);
             } else model = frame.model;
+            roomSendsGameSound = frame.gameSound === true;
             aspect = cleanAspect(frame.aspect);
             if (status !== "showing") void keepAwake();
             status = "showing";
           } else status = "waiting";
         }
       } catch {
+        if (stopped) return;
         misses += 1;
         // Short drops pass unseen; past ten seconds, say so (a small mark, the picture stays).
         offline = Date.now() - lastSeen > 10_000;
         // Came by the church's TV link and the computer has gone quiet a while (its Wi-Fi address
         // changed): back through the link, which knows where it is now.
         if (lan && via && Date.now() - lastSeen > 20_000) {
-          window.location.href = `${SITE_URL}/tv/${via}${screen ? `?screen=${screen}` : ""}`;
+          window.location.replace(`${SITE_URL}/tv/${via}${screen ? `?screen=${screen}` : ""}`);
           return;
         }
+      } finally {
+        clearTimeout(deadline);
       }
       signalReady();
       // Once a second while the page is in view; slower when it is not, or while the computer is quiet.
@@ -133,6 +152,8 @@
         misses = 0;
         void ask();
         if (status === "showing") void keepAwake();
+      } else {
+        gameFeedFresh = false;
       }
     };
     document.addEventListener("visibilitychange", visible);
@@ -150,6 +171,7 @@
     return () => {
       stopped = true;
       clearTimeout(timer);
+      clearTimeout(gameFeedTimer);
       clearTimeout(still);
       document.removeEventListener("visibilitychange", visible);
       window.removeEventListener("pointermove", moved);
@@ -160,9 +182,20 @@
   function fullScreen() {
     if (!document.fullscreenElement) void document.documentElement.requestFullscreen?.().catch(() => {});
   }
+
+  async function enableGameSound(event: MouseEvent) {
+    event.stopPropagation();
+    gameSoundEnabled = await audioPlayer?.enable() === true;
+  }
 </script>
 
 <svelte:head><title>{church ? `${church} · ` : ""}Church Studio</title></svelte:head>
+
+{#if gameSound || gameSoundEnabled}
+  {#await import("./game/GameAudio.svelte") then { default: GameAudio }}
+    <GameAudio bind:this={audioPlayer} data={gameSoundEnabled ? gameSound : null} />
+  {/await}
+{/if}
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div class="receiver" role="presentation" class:idle bind:clientWidth={width} bind:clientHeight={height} onclick={fullScreen}>
@@ -170,6 +203,9 @@
     <div class="screen" bind:this={frameElement} style:width="{box.w}px" style:height="{box.h}px">
       <Screen {model} {aspect} />
     </div>
+    {#if gameSound && !gameSoundEnabled && audioPlayer}
+      <button type="button" class="enable-sound" onclick={enableGameSound}>{say(gameSound, "Enable game sound")}</button>
+    {/if}
     {#if offline}
       <p class="drop" role="status">Reconnecting…</p>
     {:else if silent}
@@ -206,4 +242,5 @@
   .wait b { color: #f5f5f5; letter-spacing: 0.12em; }
   /* Over the last picture while the computer is out of reach: small, in a corner, out of the words' way. */
   .drop { position: fixed; right: 12px; bottom: 12px; margin: 0; padding: 4px 10px; border-radius: 999px; background: rgb(0 0 0 / 0.6); color: #d4d4d8; font-size: 12px; }
+  .enable-sound { position: fixed; left: 16px; bottom: 16px; min-height: 42px; padding: 8px 14px; border: 1px solid #777; border-radius: 8px; background: #202020; color: #fff; font: inherit; font-weight: 650; cursor: pointer; }
 </style>

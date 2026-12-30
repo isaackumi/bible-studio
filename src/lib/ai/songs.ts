@@ -1,8 +1,8 @@
 import { chatRequest, type AiRequest, type AiSettings } from "./summarize";
+import type { Song } from "../domain/types";
 
-// Songs with the church's own AI: find a song it does not have yet, write out a public-domain
-// hymn, and suggest songs for a sermon. The AI never writes out a copyrighted song: those come
-// from SongSelect, under the church's CCLI license, and are imported as files.
+// Song identification and suggestions for a sermon with the church's AI. Search returns metadata
+// and a short overview. The song editor gets lyrics from the operator's own sources.
 
 export type SongMatch = {
   title: string;
@@ -11,9 +11,7 @@ export type SongMatch = {
   year: number;
   ccli: string;
   copyright: string;
-  /** The AI's word that the words are free to use; see wordsAreFree for the app's own check. */
-  publicDomain: boolean;
-  firstLine: string;
+  overview: string;
 };
 
 export type SongSuggestions = {
@@ -40,15 +38,15 @@ function jsonIn(text: string): Record<string, unknown> {
   throw new Error("The AI answer was not in the expected shape. Try again.");
 }
 
-const FIND = `You help a church find worship songs and hymns. From what the person types (a title, a line
-they remember, or what the song is about), name the songs it most likely is, best match first, at
-most 5. For each give "title", "authors" (writers of the words and music), "year" (the year the
-words were first published, as a number, 0 if unsure), "ccli" (the CCLI SongSelect song number as
-digits, "" if unsure), "copyright" (the copyright line, "" for public domain), "publicDomain" (true
-only if the words as usually sung are in the public domain; a modern version or added chorus of
-an old hymn is not) and "firstLine" (the first line, at most 12 words).
-Only name real songs. Never write out the lyrics.
-Answer with JSON only: {"songs": [{"title": "...", "authors": "...", "year": 1779, "ccli": "", "copyright": "", "publicDomain": true, "firstLine": "..."}]}`;
+const FIND = `Identify worship songs and hymns from a title, a remembered lyric line, a CCLI song
+number, or a theme. Return at most five real songs, best match first. Prefer a matching title or
+lyric over a similar theme. If you cannot identify a plausible match, return {"songs": []}.
+For each song give its "title", "authors" (writers), "year" (publication year, 0 if unsure),
+"ccli" (SongSelect song number as digits, empty if unsure), "copyright" (empty if unsure or public
+domain), and "overview" (one short sentence about the theme or what makes this version a match).
+Distinguish different versions when known. Leave uncertain credits and numbers empty. Do not quote
+lyrics, supply chords, or invent sources. Write the overview in the language of the query.
+Answer with JSON only: {"songs": [{"title": "...", "authors": "...", "year": 0, "ccli": "", "copyright": "", "overview": "..."}]}`;
 
 export function findSongRequest(settings: AiSettings, query: string): AiRequest {
   return chatRequest(settings, FIND, `Find: ${query.slice(0, 500)}`, { maxTokens: 1200, temperature: 0.2 });
@@ -56,6 +54,7 @@ export function findSongRequest(settings: AiSettings, query: string): AiRequest 
 
 export function parseSongMatches(text: string): SongMatch[] {
   const record = jsonIn(text);
+  const seen = new Set<string>();
   return (Array.isArray(record.songs) ? record.songs : [])
     .map((raw) => {
       const song = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
@@ -66,40 +65,33 @@ export function parseSongMatches(text: string): SongMatch[] {
         year,
         ccli: typeof song.ccli === "string" || typeof song.ccli === "number" ? String(song.ccli).replace(/\D+/g, "").slice(0, 12) : "",
         copyright: clean(song.copyright, 200),
-        publicDomain: song.publicDomain === true,
-        firstLine: clean(song.firstLine, 120),
+        overview: clean(song.overview, 240),
       };
     })
-    .filter((song) => song.title)
+    .filter((song) => {
+      if (!song.title) return false;
+      const key = song.ccli || JSON.stringify([song.title.toLowerCase(), song.authors.toLowerCase()]);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
     .slice(0, 5);
 }
 
-/**
- * Whether the app lets the AI write the words out: the AI must call them public domain AND give a
- * first-publication year old enough to be out of copyright (in the US, 95 years after the year of
- * publication, from the January after). Unsure means no.
- */
-export function wordsAreFree(song: Pick<SongMatch, "publicDomain" | "year" | "copyright">, now = new Date()): boolean {
-  return song.publicDomain && !song.copyright && song.year > 0 && song.year <= now.getFullYear() - 96;
-}
+const songName = (text: string) => text.normalize("NFKD").toLowerCase().replace(/\p{M}/gu, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
-const HYMN = `You write out public-domain hymns for a church's projection screen. Write the words of the
-hymn named below as they were published, with every verse. Put a header line before each part:
-"Verse 1", "Verse 2", ..., "Chorus" (once, where it is first sung) or "Refrain". Leave a blank line
-between parts. Words only: no title, no chords, no notes, no markdown.
-If the words as usually sung are not in the public domain, or you are not sure of them, answer
-exactly: NOT AVAILABLE`;
-
-export function hymnRequest(settings: AiSettings, song: Pick<SongMatch, "title" | "authors" | "year">): AiRequest {
-  const message = `Hymn: ${song.title}${song.authors ? `\nBy: ${song.authors}` : ""}${song.year ? `\nPublished: ${song.year}` : ""}`;
-  return chatRequest(settings, HYMN, message, { maxTokens: 2500, temperature: 0 });
-}
-
-/** The hymn's words, ready for the song parser; an error when the AI declined. */
-export function parseHymn(text: string): string {
-  const words = text.replace(/```[a-z]*\n?|```/g, "").trim();
-  if (!words || /^NOT AVAILABLE\b/i.test(words)) throw new Error("The AI could not write these words out. Get the song from SongSelect instead.");
-  return words;
+/** Match a saved version by number or by an unambiguous title and credit. */
+export function librarySongForMatch(songs: Song[], match: SongMatch): Song | undefined {
+  const numbered = match.ccli ? songs.find((song) => song.ccli === match.ccli) : undefined;
+  if (numbered) return numbered;
+  const title = songName(match.title);
+  if (!title) return undefined;
+  const authors = songName(match.authors);
+  const byTitle = songs.filter((song) => songName(song.title) === title && (!song.ccli || !match.ccli || song.ccli === match.ccli));
+  const credited = authors ? byTitle.filter((song) => songName(song.author) === authors) : [];
+  if (credited.length === 1) return credited[0];
+  const only = byTitle.length === 1 ? byTitle[0] : undefined;
+  return only && (!authors || !songName(only.author)) ? only : undefined;
 }
 
 const SUGGEST = `You help a church choose songs for a service. From the sermon below, pick songs that fit

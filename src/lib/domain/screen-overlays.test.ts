@@ -29,6 +29,18 @@ describe("screen overlays", () => {
 });
 
 describe("how a countdown or name card looks", () => {
+  it("keeps the name and independent colors on a countdown with a video background", () => {
+    const looks = sanitizeOverlays([{
+      ...newOverlay("countdown", "", "timer"), on: true, text: "Doors open",
+      assetId: "video", backgroundVideo: true, timeColor: "#eeff00", labelColor: "#aabbcc",
+      backgroundColor: "#121212", bold: false, size: "xl",
+    }]);
+    expect(paintOverlays(looks, () => "asset://video", { name: "Welcome", endsAt: 1000 })[0]).toMatchObject({
+      text: "Doors open", imageUrl: "asset://video", backgroundVideo: true, timeColor: "#eeff00",
+      labelColor: "#aabbcc", backgroundColor: "#121212", bold: false, size: "xl", endsAt: 1000,
+    });
+  });
+
   it("keeps full screen, time only and the box style, and drops anything else", () => {
     const [kept] = sanitizeOverlays([{ ...newOverlay("countdown", "", "c"), cover: true, showLabel: false, fill: "color" }]);
     expect(kept).toMatchObject({ cover: true, showLabel: false, fill: "color" });
